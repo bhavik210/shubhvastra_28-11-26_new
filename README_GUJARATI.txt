@@ -39,3 +39,13 @@ LOGO FILES
 
 NOTE
 Aa package latest patched Streamlit app.py par aadharit chhe. Windows local run ane Streamlit Cloud deployment mate setup files include kari chhe. User-specific PostgreSQL URL, credentials, existing database ane optional logo files security/data safety mate ZIP ma embed nathi.
+
+
+RESTORE ERROR FIX (2026-11-28)
+- Restore Uploaded Backup button mate missing restore_full_backup() function add kari chhe.
+- .db/.sqlite/.sqlite3 ane app Full Backup ZIP support kare chhe.
+- Restore pehla database integrity ane required tables validate thay chhe.
+- Restore transaction all-or-nothing chhe; error thay to live database adhooru replace nahi thay.
+- Uploaded .db ane Export Parties CSV source files read-only chhe; app temne edit/delete karti nathi.
+- Restore live database na records ne uploaded backup na records thi replace kare chhe. Restore karta pehla current live backup jarur download karo.
+- Export Parties CSV alag export file chhe; ene Restore Uploaded Backup ma upload na karsho.

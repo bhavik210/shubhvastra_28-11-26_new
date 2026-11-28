@@ -1783,6 +1783,144 @@ def make_full_backup():
         archive.writestr("3_export_parties.csv", parties_csv)
     return out.getvalue()
 
+
+# ------------------------------------------------------------------
+# SAFE DATABASE RESTORE (SQLite backup -> SQLite or PostgreSQL)
+# ------------------------------------------------------------------
+def restore_full_backup(uploaded_bytes, uploaded_name):
+    """Restore a verified SQLite .db backup (or ZIP containing one) atomically.
+
+    The uploaded file is read-only. It is never edited or rewritten.
+    """
+    import sqlite3
+    import tempfile
+    import zipfile
+    from datetime import date as _date, datetime as _datetime
+
+    raw = bytes(uploaded_bytes)
+    db_bytes = raw
+    lower_name = str(uploaded_name or "").lower()
+    if lower_name.endswith(".zip") or raw[:4] == b"PK\x03\x04":
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw), "r") as archive:
+                candidates = [n for n in archive.namelist()
+                              if n.lower().endswith((".db", ".sqlite", ".sqlite3"))]
+                if not candidates:
+                    raise ValueError("ZIP માં restore કરવા માટે .db/.sqlite file મળી નથી.")
+                # Prefer the named Shubhvastra database snapshot.
+                candidates.sort(key=lambda n: ("shubhvastra_database" not in n.lower(),
+                                               "database" not in n.lower(), n))
+                db_bytes = archive.read(candidates[0])
+        except zipfile.BadZipFile as exc:
+            raise ValueError("Uploaded ZIP file ખોટી અથવા અધૂરી છે.") from exc
+    elif not lower_name.endswith((".db", ".sqlite", ".sqlite3")):
+        raise ValueError("માત્ર Shubhvastra .db અથવા Full Backup .zip file upload કરો.")
+
+    if not db_bytes:
+        raise ValueError("Uploaded database file ખાલી છે.")
+
+    # Open a temporary copy; the user's uploaded backup remains untouched.
+    with tempfile.NamedTemporaryFile(suffix=".db") as tmp:
+        tmp.write(db_bytes)
+        tmp.flush()
+        source = sqlite3.connect(f"file:{tmp.name}?mode=ro", uri=True)
+        source.row_factory = sqlite3.Row
+        try:
+            integrity = source.execute("PRAGMA integrity_check").fetchone()[0]
+            if integrity != "ok":
+                raise ValueError(f"Database integrity check નિષ્ફળ: {integrity}")
+            source_tables = {r[0] for r in source.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+            table_order = ["agents", "parties", "sku_master", "orders", "order_items",
+                           "order_item_sizes", "order_dispatches", "order_size_cancellations", "users"]
+            required = set(table_order)
+            missing = required - source_tables
+            if missing:
+                raise ValueError("Backup માં જરૂરી tables ગાયબ છે: " + ", ".join(sorted(missing)))
+
+            # Read and validate every row before touching the live database.
+            payload = {}
+            source_columns = {}
+            for table in table_order:
+                cols = [r[1] for r in source.execute(f'PRAGMA table_info("{table}")')]
+                source_columns[table] = cols
+                payload[table] = [dict(row) for row in source.execute(f'SELECT * FROM "{table}"')]
+        finally:
+            source.close()
+
+    inspector = inspect(engine)
+    live_tables = set(inspector.get_table_names())
+    missing_live = required - live_tables
+    if missing_live:
+        raise RuntimeError("Live database schema માં જરૂરી tables નથી: " + ", ".join(sorted(missing_live)))
+
+    # Validate schema compatibility and prepare values based on destination SQL types.
+    live_columns = {}
+    for table in table_order:
+        cols = inspector.get_columns(table)
+        live_columns[table] = {c["name"]: str(c["type"]).upper() for c in cols}
+        unknown = set(source_columns[table]) - set(live_columns[table])
+        if unknown:
+            raise ValueError(f"{table} table માં backup ના અજાણ્યા columns છે: {', '.join(sorted(unknown))}")
+        missing_required = [c["name"] for c in cols
+                            if c.get("nullable") is False and c.get("default") is None
+                            and c["name"] not in source_columns[table]
+                            and c["name"] != "id"]
+        if missing_required:
+            raise ValueError(f"{table} table માટે backup માં જરૂરી columns નથી: {', '.join(missing_required)}")
+
+    def convert_value(value, type_name):
+        if value is None:
+            return None
+        t = type_name.upper()
+        if "TIMESTAMP" in t or "DATETIME" in t:
+            if isinstance(value, _datetime):
+                return value
+            return _datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if t == "DATE" or t.startswith("DATE("):
+            if isinstance(value, _date) and not isinstance(value, _datetime):
+                return value
+            return _date.fromisoformat(str(value)[:10])
+        return value
+
+    counts = {table: len(payload[table]) for table in table_order}
+    # Transaction makes the replacement all-or-nothing. Child tables are cleared first.
+    with engine.begin() as conn:
+        for table in reversed(table_order):
+            conn.execute(text(f'DELETE FROM "{table}"'))
+        for table in table_order:
+            cols = source_columns[table]
+            if not cols or not payload[table]:
+                continue
+            names = ", ".join(f'"{c}"' for c in cols)
+            binds = ", ".join(f":v{i}" for i in range(len(cols)))
+            stmt = text(f'INSERT INTO "{table}" ({names}) VALUES ({binds})')
+            records = []
+            for row in payload[table]:
+                records.append({f"v{i}": convert_value(row.get(col), live_columns[table][col])
+                                for i, col in enumerate(cols)})
+            conn.execute(stmt, records)
+
+        # Explicit IDs are restored; advance PostgreSQL identity sequences past them.
+        if engine.dialect.name == "postgresql":
+            for table in table_order:
+                conn.execute(text("""
+                    SELECT setval(
+                        pg_get_serial_sequence(:table_name, 'id'),
+                        COALESCE((SELECT MAX(id) FROM """ + table + """), 1),
+                        EXISTS (SELECT 1 FROM """ + table + """)
+                    )
+                """), {"table_name": table})
+
+        # Verify the restored record counts inside the same transaction.
+        for table, expected in counts.items():
+            actual = conn.execute(text(f'SELECT COUNT(*) FROM "{table}"')).scalar_one()
+            if int(actual) != expected:
+                raise RuntimeError(f"{table} restore count mismatch: {actual} != {expected}")
+
+    return counts
+
+
 def page_settings():
     st.title("Utilities / Admin Panel")
     if not is_admin():
@@ -1823,7 +1961,7 @@ def page_backup_restore():
         st.error(f"Backup બનાવવામાં સમસ્યા: {e}")
     st.divider()
     st.subheader("2. Restore / Upload Previous Backup")
-    st.warning("Restore કરવાથી હાલના app ના records replace થશે. Restore કરતાં પહેલાં ઉપરથી હાલનો backup download કરી રાખો.")
+    st.warning("Restore કરવાથી હાલના app ના records upload કરેલા backup મુજબ replace થશે. પહેલાં હાલના database નો backup download કરી રાખો. Uploaded backup file માં કોઈ ફેરફાર થતો નથી.")
     uploaded_backup = st.file_uploader("Backup ZIP અથવા database file (.db, .sqlite, .sqlite3) upload કરો", type=["zip", "db", "sqlite", "sqlite3"], key="full_backup_restore")
     confirm_restore = st.checkbox("હું સમજું છું કે Restore કરવાથી હાલનો data replace થશે.", key="confirm_full_restore")
     if st.button("Restore Uploaded Backup", type="primary", disabled=(uploaded_backup is None or not confirm_restore)):
@@ -1833,7 +1971,7 @@ def page_backup_restore():
             st.rerun()
         except Exception as e:
             st.error(f"Restore નિષ્ફળ ગયું: {e}")
-    st.caption("નોંધ: ZIP Full Backup માં app ના તમામ business tables અને user access data સામેલ છે. એ જ અથવા compatible Shubhvastra app માં Restore કરો. Restore હાલના records ને backup ના records થી બદલે છે. .rar અને CSV support થતા નથી; જૂના/અલગ schema વાળા database માટે migration જરૂરી હોઈ શકે છે.")
+    st.caption("નોંધ: .db/.sqlite/.sqlite3 અથવા app દ્વારા બનાવેલી Full Backup ZIP upload કરો. Restore પહેલાં database integrity અને જરૂરી tables ચકાસવામાં આવે છે. Restore હાલના live records ને backup ના records થી બદલે છે. Uploaded .db અને અલગ Export Parties CSV files માં કોઈ ફેરફાર કરવામાં આવતો નથી. .rar અને CSV restore માટે supported નથી.")
 
 
 # Apply navigation requests before creating the sidebar widget, so buttons can switch pages reliably.
