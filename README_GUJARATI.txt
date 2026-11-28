@@ -49,3 +49,20 @@ RESTORE ERROR FIX (2026-11-28)
 - Uploaded .db ane Export Parties CSV source files read-only chhe; app temne edit/delete karti nathi.
 - Restore live database na records ne uploaded backup na records thi replace kare chhe. Restore karta pehla current live backup jarur download karo.
 - Export Parties CSV alag export file chhe; ene Restore Uploaded Backup ma upload na karsho.
+
+
+SHUBHVASTRA 13 CHANGE UPDATE (2026-11-28)
+1. openpyxl dependency added; CSV fallback if Excel engine unavailable.
+2. Order List keeps pending-only edit; fully dispatched/cancelled orders read-only; edits retain same order.
+3. Agent name appears in PDF only for AGENT reference; Agent PDF, Staff PDF and Staff ORDER PDF buttons. Staff ORDER PDF hides party phone/address.
+4. Dispatch Date selector defaults to current date; Bill No. and Details captured per dispatched piece; history grouped by order/SKU.
+5. SKU Wise Pending Report PDF/CSV download.
+6. SKU Wise Pending Size Total PDF/CSV download.
+7-8. Table contents center aligned through app styling.
+9. Full backup includes all database tables, user access, SKU, parties, orders, dispatch history and party CSV.
+10. PDF file naming uses OrderNumber_PartyName.
+11. Utilities submenu split into Order List, Item Master, Agent Master, Cancelled Orders, Admin Panel, Backup & Restore.
+12. Agent Name mapping appears only when role=Agent and is required.
+13. Existing passwords are not displayed (secure hashes); Admin can reset passwords.
+
+IMPORTANT: Keep your live DATABASE_URL secret unchanged. Uploaded .db and CSV source files are separate and are not included/replaced by this code ZIP. Back up live DB before any restore.
