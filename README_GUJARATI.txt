@@ -1,0 +1,41 @@
+SHUBHVASTRA - COMPLETE STREAMLIT RUN PACKAGE
+
+Aa package ma software run/deploy karva mate jaruri application ane setup files aapeli chhe.
+
+FILES
+1. app.py                  - Updated Shubhvastra application
+2. requirements.txt        - Python packages/dependencies
+3. run_windows.bat         - Windows par local run karva
+4. .streamlit/config.toml  - Streamlit configuration
+5. .gitignore              - Local database/password files GitHub par upload thata rokva
+6. static/                 - Optional logo/assets folder (app logo na male to text fallback batave chhe)
+
+WINDOWS PAR RUN KARVANI RIT
+1. ZIP Extract All karo.
+2. Python 3.10 ke navi version install karo: https://www.python.org/downloads/windows/
+3. Python install karta vakhat 'Add python.exe to PATH' tick karo.
+4. run_windows.bat par double-click karo.
+5. Pehli vaar internet thi requirements install thase. Pachhi Streamlit browser ma open thase.
+6. Pela run par Initial Admin Setup screen ma tamaru admin username/password banao.
+
+STREAMLIT CLOUD / GITHUB PAR DEPLOY
+1. ZIP extract kari badhi files GitHub repository na root ma upload karo.
+2. Streamlit Cloud ma Main file path = app.py rakho.
+3. requirements.txt repository root ma hovu joie; Streamlit Cloud te automatic install karse.
+4. Cloud deployment mate managed PostgreSQL database banao ane Streamlit App Settings > Secrets ma DATABASE_URL set karo.
+5. DATABASE_URL ma provider ni actual connection string mukvi. Sample/placeholder URL nahi.
+
+DATABASE / DATA SAFETY
+- Aa install package ma koi live database (.db) mukeli nathi, jethi tamaro existing business data overwrite na thay.
+- Local run ma app.py ni sathe shubhvastra_local.db automatic create thase.
+- Cloud par permanent/shared data mate PostgreSQL + DATABASE_URL vapro. Streamlit Cloud ni local file permanent storage nathi.
+- Tamari existing production DATABASE_URL / PostgreSQL database ne badalsho nahi.
+- Koi pan database migration/restore karta pehla full backup jarur lo.
+- `shubhvastra_backup_2026-11-24.zip` data backup chhe; aa software installation package nathi. Ene app folder ma extract kari database replace na karsho.
+
+LOGO FILES
+- App static/shubhvastra_logo.png ane PDF static/trishiv_logo.jpg hoy to vapre chhe.
+- Aa optional files na hoy to app text fallback vapre chhe; app start thava mate mandatory nathi.
+
+NOTE
+Aa package latest patched Streamlit app.py par aadharit chhe. Windows local run ane Streamlit Cloud deployment mate setup files include kari chhe. User-specific PostgreSQL URL, credentials, existing database ane optional logo files security/data safety mate ZIP ma embed nathi.
