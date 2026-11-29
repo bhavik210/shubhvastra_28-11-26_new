@@ -638,12 +638,12 @@ def page_parties():
         c=st.columns(3); address=c[0].text_input("Address",key="party_add_address"); city=c[1].text_input("City *",key="party_add_city"); state=c[2].text_input("State *",key="party_add_state")
         c=st.columns(3); gst=c[0].text_input("Party GST Number",key="party_add_gst"); transport=c[1].text_input("Transport Name",key="party_add_transport"); tgst=c[2].text_input("Transport ID",key="party_add_transport_id")
         aid=None
-        if reference == "AGENT":
+        if str(reference).strip().upper() == "AGENT":
             st.caption("Reference Agent પસંદ કરેલ હોવાથી Agent Name ફરજિયાત છે.")
             aid=st.selectbox("Agent Name *",agents.id.tolist(),index=None,placeholder="Select Agent",format_func=lambda x:agents.loc[agents.id==x,"agent_name"].iloc[0],key="party_add_agent") if not agents.empty else None
         if st.button("Save Party",type="primary",key="party_add_save"):
             if not all([name.strip(),phone.strip(),city.strip(),state.strip()]): st.error("Party Name, Phone, City અને State જરૂરી છે.")
-            elif reference == "AGENT" and aid is None: st.error("Reference Agent પસંદ કર્યું છે. Agent Name ફરજિયાત છે.")
+            elif str(reference).strip().upper() == "AGENT" and aid is None: st.error("Reference Agent પસંદ કર્યું છે. Agent Name ફરજિયાત છે.")
             elif one("SELECT id FROM parties WHERE LOWER(party_name)=LOWER(:n) AND phone_number=:p AND LOWER(city)=LOWER(:c) AND LOWER(state)=LOWER(:s)",{"n":name.strip(),"p":phone.strip(),"c":city.strip(),"s":state.strip()}): st.error("આ જ વિગતોવાળી Party પહેલેથી છે.")
             else:
                 run("INSERT INTO parties(party_name,phone_number,address,city,state,gst_number,reference,transport_details,transport_gst_number,agent_id) VALUES(:n,:p,:a,:c,:s,:g,:r,:t,:tg,:aid)",{"n":name.strip(),"p":phone.strip(),"a":address.strip(),"c":city.strip(),"s":state.strip(),"g":gst.strip(),"r":reference,"t":transport.strip(),"tg":tgst.strip(),"aid":aid})
@@ -667,14 +667,36 @@ def page_parties():
             with st.expander("Edit Selected Party"):
                 pid=st.selectbox("Select Party",df["_party_id"].tolist(),format_func=lambda x:df.loc[df["_party_id"]==x,"Party Name"].iloc[0],key="party_edit_id")
                 old=one("SELECT * FROM parties WHERE id=:id",{"id":int(pid)})
+                # Reference is outside the form so Agent Name appears immediately
+                # only when the selected Reference is AGENT.
+                edit_ref_key=f"party_edit_reference_{int(pid)}"
+                old_ref=str(old.get("reference") or "DIRECT").strip().upper()
+                ref=st.selectbox("Reference",REFERENCES,
+                    index=REFERENCES.index(old_ref) if old_ref in REFERENCES else 1,
+                    key=edit_ref_key)
+                aid=None
+                if str(ref).strip().upper()=="AGENT":
+                    aid_opts=agents.id.tolist() if not agents.empty else []
+                    old_aid=old.get("agent_id")
+                    default_index=aid_opts.index(old_aid) if old_aid in aid_opts else None
+                    aid=st.selectbox("Agent Name *",aid_opts,index=default_index,
+                        placeholder="Select Agent",
+                        format_func=lambda x:agents.loc[agents.id==x,"agent_name"].iloc[0],
+                        key=f"party_edit_agent_{int(pid)}") if aid_opts else None
+                    if not aid_opts:
+                        st.warning("Agent Master માં પહેલાં Agent ઉમેરો.")
                 with st.form("party_edit"):
-                    c=st.columns(3); n=c[0].text_input("Party Name",old["party_name"]); p=c[1].text_input("Phone",old["phone_number"]); ref=c[2].selectbox("Reference",REFERENCES,index=REFERENCES.index(old["reference"]) if old["reference"] in REFERENCES else 1)
+                    c=st.columns(3); n=c[0].text_input("Party Name",old["party_name"]); p=c[1].text_input("Phone",old["phone_number"])
                     c=st.columns(3); a=c[0].text_input("Address",old["address"]); city=c[1].text_input("City",old["city"]); state=c[2].text_input("State",old["state"])
                     c=st.columns(3); gst=c[0].text_input("Party GST Number",old["gst_number"]); td=c[1].text_input("Transport Name",old["transport_details"]); tg=c[2].text_input("Transport ID",old["transport_gst_number"])
-                    aid_opts=[None]+agents.id.tolist(); cur=old["agent_id"] if old["agent_id"] in aid_opts else None
-                    aid=st.selectbox("Agent",aid_opts,index=aid_opts.index(cur),format_func=lambda x:"— None —" if x is None else agents.loc[agents.id==x,"agent_name"].iloc[0])
-                    if st.form_submit_button("Save Changes",type="primary"):
-                        run("UPDATE parties SET party_name=:n,phone_number=:p,address=:a,city=:c,state=:s,gst_number=:g,reference=:r,transport_details=:td,transport_gst_number=:tg,agent_id=:aid WHERE id=:id",{"n":n.strip(),"p":p.strip(),"a":a.strip(),"c":city.strip(),"s":state.strip(),"g":gst.strip(),"r":ref,"td":td.strip(),"tg":tg.strip(),"aid":aid,"id":int(pid)}); st.session_state["party_master_flash"]="Party details successfully updated."; st.rerun()
+                    save_party_changes=st.form_submit_button("Save Changes",type="primary")
+                if save_party_changes:
+                    if str(ref).strip().upper()=="AGENT" and aid is None:
+                        st.error("Reference Agent પસંદ કર્યું છે. Agent Name ફરજિયાત છે.")
+                    else:
+                        run("UPDATE parties SET party_name=:n,phone_number=:p,address=:a,city=:c,state=:s,gst_number=:g,reference=:r,transport_details=:td,transport_gst_number=:tg,agent_id=:aid WHERE id=:id",{"n":n.strip(),"p":p.strip(),"a":a.strip(),"c":city.strip(),"s":state.strip(),"g":gst.strip(),"r":ref,"td":td.strip(),"tg":tg.strip(),"aid":aid if str(ref).strip().upper()=="AGENT" else None,"id":int(pid)})
+                        st.session_state["party_master_flash"]="Party details successfully updated."
+                        st.rerun()
     if is_admin():
         df_download(df.drop(columns=["_party_id"],errors="ignore"),"shubhvastra_parties.csv","Export Parties CSV")
         export_cols=["Party Name","Phone Number","Address","City","State","Party GST Number","Reference","Agent Name","Transport Name","Transport ID"]
