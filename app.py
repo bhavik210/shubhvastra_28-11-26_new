@@ -12,12 +12,13 @@ from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image as PDFImage
+from erp_modules import init_erp_schema, render_erp_module
 
 BASE = Path(__file__).resolve().parent
 SIZES = ["M", "L", "XL", "XXL"]
 REFERENCES = ["AGENT", "DIRECT", "CHAIN STORE", "EXPORTER"]
 
-st.set_page_config(page_title="SHUBHVASTRA | Order Management", page_icon="🧵", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="SHUBHVASTRA | Complete ERP", page_icon="🧵", layout="wide", initial_sidebar_state="expanded")
 
 CSS = """
 <style>
@@ -235,6 +236,13 @@ except Exception as exc:
             safe_err = re.sub(r"(?i)(postgres(?:ql)?(?:\+psycopg)?://)[^\s'\"]+", r"\1[credentials hidden]", safe_err)
             safe_err = re.sub(r"(?i)(password|passwd|pwd)=([^\s&;]+)", r"\1=[hidden]", safe_err)
             st.code(f"{type(exc).__name__}: {safe_err[:500]}")
+    st.stop()
+
+# Additive ERP migration: creates only new erp_* tables; never deletes or overwrites legacy records.
+try:
+    init_erp_schema(engine)
+except Exception as erp_exc:
+    st.error(f"ERP module database setup failed: {type(erp_exc).__name__}: {str(erp_exc)[:250]}")
     st.stop()
 
 
@@ -638,12 +646,12 @@ def page_parties():
         c=st.columns(3); address=c[0].text_input("Address",key="party_add_address"); city=c[1].text_input("City *",key="party_add_city"); state=c[2].text_input("State *",key="party_add_state")
         c=st.columns(3); gst=c[0].text_input("Party GST Number",key="party_add_gst"); transport=c[1].text_input("Transport Name",key="party_add_transport"); tgst=c[2].text_input("Transport ID",key="party_add_transport_id")
         aid=None
-        if str(reference).strip().upper() == "AGENT":
+        if reference == "AGENT":
             st.caption("Reference Agent પસંદ કરેલ હોવાથી Agent Name ફરજિયાત છે.")
             aid=st.selectbox("Agent Name *",agents.id.tolist(),index=None,placeholder="Select Agent",format_func=lambda x:agents.loc[agents.id==x,"agent_name"].iloc[0],key="party_add_agent") if not agents.empty else None
         if st.button("Save Party",type="primary",key="party_add_save"):
             if not all([name.strip(),phone.strip(),city.strip(),state.strip()]): st.error("Party Name, Phone, City અને State જરૂરી છે.")
-            elif str(reference).strip().upper() == "AGENT" and aid is None: st.error("Reference Agent પસંદ કર્યું છે. Agent Name ફરજિયાત છે.")
+            elif reference == "AGENT" and aid is None: st.error("Reference Agent પસંદ કર્યું છે. Agent Name ફરજિયાત છે.")
             elif one("SELECT id FROM parties WHERE LOWER(party_name)=LOWER(:n) AND phone_number=:p AND LOWER(city)=LOWER(:c) AND LOWER(state)=LOWER(:s)",{"n":name.strip(),"p":phone.strip(),"c":city.strip(),"s":state.strip()}): st.error("આ જ વિગતોવાળી Party પહેલેથી છે.")
             else:
                 run("INSERT INTO parties(party_name,phone_number,address,city,state,gst_number,reference,transport_details,transport_gst_number,agent_id) VALUES(:n,:p,:a,:c,:s,:g,:r,:t,:tg,:aid)",{"n":name.strip(),"p":phone.strip(),"a":address.strip(),"c":city.strip(),"s":state.strip(),"g":gst.strip(),"r":reference,"t":transport.strip(),"tg":tgst.strip(),"aid":aid})
@@ -667,36 +675,14 @@ def page_parties():
             with st.expander("Edit Selected Party"):
                 pid=st.selectbox("Select Party",df["_party_id"].tolist(),format_func=lambda x:df.loc[df["_party_id"]==x,"Party Name"].iloc[0],key="party_edit_id")
                 old=one("SELECT * FROM parties WHERE id=:id",{"id":int(pid)})
-                # Reference is outside the form so Agent Name appears immediately
-                # only when the selected Reference is AGENT.
-                edit_ref_key=f"party_edit_reference_{int(pid)}"
-                old_ref=str(old.get("reference") or "DIRECT").strip().upper()
-                ref=st.selectbox("Reference",REFERENCES,
-                    index=REFERENCES.index(old_ref) if old_ref in REFERENCES else 1,
-                    key=edit_ref_key)
-                aid=None
-                if str(ref).strip().upper()=="AGENT":
-                    aid_opts=agents.id.tolist() if not agents.empty else []
-                    old_aid=old.get("agent_id")
-                    default_index=aid_opts.index(old_aid) if old_aid in aid_opts else None
-                    aid=st.selectbox("Agent Name *",aid_opts,index=default_index,
-                        placeholder="Select Agent",
-                        format_func=lambda x:agents.loc[agents.id==x,"agent_name"].iloc[0],
-                        key=f"party_edit_agent_{int(pid)}") if aid_opts else None
-                    if not aid_opts:
-                        st.warning("Agent Master માં પહેલાં Agent ઉમેરો.")
                 with st.form("party_edit"):
-                    c=st.columns(3); n=c[0].text_input("Party Name",old["party_name"]); p=c[1].text_input("Phone",old["phone_number"])
+                    c=st.columns(3); n=c[0].text_input("Party Name",old["party_name"]); p=c[1].text_input("Phone",old["phone_number"]); ref=c[2].selectbox("Reference",REFERENCES,index=REFERENCES.index(old["reference"]) if old["reference"] in REFERENCES else 1)
                     c=st.columns(3); a=c[0].text_input("Address",old["address"]); city=c[1].text_input("City",old["city"]); state=c[2].text_input("State",old["state"])
                     c=st.columns(3); gst=c[0].text_input("Party GST Number",old["gst_number"]); td=c[1].text_input("Transport Name",old["transport_details"]); tg=c[2].text_input("Transport ID",old["transport_gst_number"])
-                    save_party_changes=st.form_submit_button("Save Changes",type="primary")
-                if save_party_changes:
-                    if str(ref).strip().upper()=="AGENT" and aid is None:
-                        st.error("Reference Agent પસંદ કર્યું છે. Agent Name ફરજિયાત છે.")
-                    else:
-                        run("UPDATE parties SET party_name=:n,phone_number=:p,address=:a,city=:c,state=:s,gst_number=:g,reference=:r,transport_details=:td,transport_gst_number=:tg,agent_id=:aid WHERE id=:id",{"n":n.strip(),"p":p.strip(),"a":a.strip(),"c":city.strip(),"s":state.strip(),"g":gst.strip(),"r":ref,"td":td.strip(),"tg":tg.strip(),"aid":aid if str(ref).strip().upper()=="AGENT" else None,"id":int(pid)})
-                        st.session_state["party_master_flash"]="Party details successfully updated."
-                        st.rerun()
+                    aid_opts=[None]+agents.id.tolist(); cur=old["agent_id"] if old["agent_id"] in aid_opts else None
+                    aid=st.selectbox("Agent",aid_opts,index=aid_opts.index(cur),format_func=lambda x:"— None —" if x is None else agents.loc[agents.id==x,"agent_name"].iloc[0])
+                    if st.form_submit_button("Save Changes",type="primary"):
+                        run("UPDATE parties SET party_name=:n,phone_number=:p,address=:a,city=:c,state=:s,gst_number=:g,reference=:r,transport_details=:td,transport_gst_number=:tg,agent_id=:aid WHERE id=:id",{"n":n.strip(),"p":p.strip(),"a":a.strip(),"c":city.strip(),"s":state.strip(),"g":gst.strip(),"r":ref,"td":td.strip(),"tg":tg.strip(),"aid":aid,"id":int(pid)}); st.session_state["party_master_flash"]="Party details successfully updated."; st.rerun()
     if is_admin():
         df_download(df.drop(columns=["_party_id"],errors="ignore"),"shubhvastra_parties.csv","Export Parties CSV")
         export_cols=["Party Name","Phone Number","Address","City","State","Party GST Number","Reference","Agent Name","Transport Name","Transport ID"]
@@ -2132,14 +2118,14 @@ if not require_login():
 user=current_user()
 role_name = str(user.get("role", "staff")).lower()
 if role_name == "admin":
-    menu=["Dashboard","Party Master","New Order","Pending to Dispatched","Dispatched Details","Order Reports","Utilities"]
+    menu=["Dashboard","Party Master","New Order","Pending to Dispatched","Dispatched Details","Order Reports","Business ERP","Utilities"]
 elif role_name == "member":
-    menu=["Dashboard","Party Master","New Order","Pending to Dispatched","Dispatched Details","Order Reports","Utilities"]
+    menu=["Dashboard","Party Master","New Order","Pending to Dispatched","Dispatched Details","Order Reports","Business ERP","Utilities"]
 elif role_name == "agent":
     menu=["My Dashboard","My Party Pending Orders","Total Dispatched Orders","Total Cancle Orders"]
 else:
     # Staff is read-only for reports; no order creation, dispatch actions, history or full reports.
-    menu=["Dashboard","Pending to Dispatched","Dispatched Details"]
+    menu=["Dashboard","Pending to Dispatched","Dispatched Details","Business ERP"]
 # Navigation appears in a horizontal row below the brand header on desktop and mobile.
 # Keep role-specific menus and submenu permissions unchanged.
 def _sync_top_navigation():
@@ -2256,7 +2242,17 @@ with st.container(key="top_navigation"):
         dispatch_choice = st.selectbox("Pending to Dispatched", dispatch_options, key="top_pending_dispatch_submenu")
         util_choice = ""
         dispatched_choice = ""
+    elif page == "Business ERP":
+        if role_name in ("admin","member"):
+            erp_options = ["Inventory","Production","Suppliers & Purchase","Quotation","Sales & Payments","Business Analytics","Team & Audit","WhatsApp & Barcode","Tally & Export"]
+        else:
+            erp_options = ["Inventory","Production","Business Analytics"]
+        erp_choice = st.selectbox("Business ERP", erp_options, key="top_erp_submenu")
+        util_choice = ""
+        dispatch_choice = ""
+        dispatched_choice = ""
     elif page == "Utilities":
+        erp_choice = ""
         util_options = ["Order History / Order List"]
         if role_name in ("admin", "member"):
             util_options.extend(["Item Master", "Agent Master"])
@@ -2267,11 +2263,13 @@ with st.container(key="top_navigation"):
         dispatch_choice = ""
         dispatched_choice = ""
     elif page == "Dispatched Details":
+        erp_choice = ""
         dispatched_options = ["Party Wise Dispatched History", "Agent Wise Dispatched History"]
         dispatched_choice = st.selectbox("Dispatched Details", dispatched_options, key="top_dispatched_details_submenu")
         util_choice = ""
         dispatch_choice = ""
     else:
+        erp_choice = ""
         util_choice = ""
         dispatch_choice = ""
         dispatched_choice = ""
@@ -2293,6 +2291,11 @@ elif page=="New Order":
         page_order_form(None)
     else:
         page_order_form(st.session_state.get("edit_order_id"))
+elif page=="Business ERP":
+    if role_name == "staff" and erp_choice not in ("Inventory","Production","Business Analytics"):
+        st.error("આ ERP વિભાગ માટે પરવાનગી નથી.")
+    else:
+        render_erp_module(engine, erp_choice, username=str(user.get("username","")), role=role_name)
 elif page=="Utilities" and util_choice == "Item Master" and role_name in ("admin", "member"): page_sku()
 elif page=="Utilities" and util_choice == "Agent Master" and role_name in ("admin", "member"): page_agents()
 elif page=="Utilities" and util_choice == "Order History / Order List":

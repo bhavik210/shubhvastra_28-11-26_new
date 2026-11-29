@@ -1,0 +1,37 @@
+SHUBHVASTRA VPS GO-LIVE CHECKLIST
+
+BEFORE VPS
+[ ] Confirm VPS is Ubuntu 22.04/24.04 with at least 2 CPU / 4 GB RAM (recommended starting point).
+[ ] Point ERP subdomain A record to VPS public IPv4.
+[ ] Allow inbound TCP 22, 80, 443 only; restrict SSH to trusted IP if possible.
+[ ] Install Docker Engine and Docker Compose plugin.
+[ ] Download/extract this ZIP on VPS.
+[ ] Copy .env.example to .env.
+[ ] Set DOMAIN, ACME_EMAIL, POSTGRES_PASSWORD (long random alphanumeric).
+[ ] Decide database route:
+    A. Keep existing live PostgreSQL: set DATABASE_URL in .env.
+    B. Move to VPS PostgreSQL: take pg_dump from current live DB and restore to VPS DB.
+[ ] Never use an older SQLite backup if current PostgreSQL contains newer records.
+
+BEFORE FIRST LIVE LOGIN
+[ ] docker compose up -d --build
+[ ] docker compose ps
+[ ] docker compose logs -f app
+[ ] Open https://DOMAIN
+[ ] Verify existing Admin login / first-admin setup.
+[ ] Verify Party, SKU, Order, Dispatch and User counts against source database.
+[ ] Test a new Stock In and Stock Out in a staging copy.
+[ ] Test Purchase Order receiving posts stock only once.
+[ ] Test Production Completed posts Ready Qty only once.
+[ ] Test Quotation and Invoice creation.
+[ ] Test partial payment and outstanding balance.
+[ ] Test CSV exports and barcode PDF.
+[ ] Test backup script.
+[ ] Test restore only on a separate disposable test database.
+
+GO-LIVE
+[ ] Keep old Streamlit deployment and old database available for rollback.
+[ ] Switch DNS / staff URL only after owner approval.
+[ ] Schedule daily backup and off-site copy.
+[ ] Review user roles and passwords.
+[ ] Train team module-by-module.
