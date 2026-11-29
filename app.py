@@ -1,4 +1,4 @@
-import os, io, csv, json, hashlib
+import os, io, csv, json, hashlib, base64
 from datetime import date, datetime
 from pathlib import Path
 import pandas as pd
@@ -12,13 +12,12 @@ from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image as PDFImage
-from erp_modules import init_erp_schema, render_erp_module
 
 BASE = Path(__file__).resolve().parent
 SIZES = ["M", "L", "XL", "XXL"]
 REFERENCES = ["AGENT", "DIRECT", "CHAIN STORE", "EXPORTER"]
 
-st.set_page_config(page_title="SHUBHVASTRA | Complete ERP", page_icon="🧵", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="SHUBHVASTRA | Order Management", page_icon="🧵", layout="wide", initial_sidebar_state="expanded")
 
 CSS = """
 <style>
@@ -236,13 +235,6 @@ except Exception as exc:
             safe_err = re.sub(r"(?i)(postgres(?:ql)?(?:\+psycopg)?://)[^\s'\"]+", r"\1[credentials hidden]", safe_err)
             safe_err = re.sub(r"(?i)(password|passwd|pwd)=([^\s&;]+)", r"\1=[hidden]", safe_err)
             st.code(f"{type(exc).__name__}: {safe_err[:500]}")
-    st.stop()
-
-# Additive ERP migration: creates only new erp_* tables; never deletes or overwrites legacy records.
-try:
-    init_erp_schema(engine)
-except Exception as erp_exc:
-    st.error(f"ERP module database setup failed: {type(erp_exc).__name__}: {str(erp_exc)[:250]}")
     st.stop()
 
 
@@ -761,6 +753,56 @@ def page_sku():
             df=get_skus(); df_download(df.rename(columns={"sku_number":"SKU Name","sku_under":"SKU Under","sale_rate":"Sale Rate"}),"shubhvastra_sku.csv","Export SKU CSV")
 
 
+def render_whatsapp_pdf_share(pdf_bytes, filename, message, key):
+    """Share a generated PDF through the device share sheet when supported.
+    On desktop browsers without file sharing, open WhatsApp Web with a message;
+    the user can attach the downloaded PDF manually.
+    """
+    payload=base64.b64encode(pdf_bytes).decode("ascii")
+    safe_name=json.dumps(str(filename))
+    safe_message=json.dumps(str(message))
+    component_html=f"""
+    <div style="font-family:Arial,sans-serif">
+      <button id="share_{key}" style="width:100%;min-height:42px;border:1px solid #198754;border-radius:8px;background:#e9f7ef;color:#146c43;font-weight:700;font-size:14px;cursor:pointer">
+        Share PDF on WhatsApp
+      </button>
+      <div id="share_status_{key}" style="font-size:12px;color:#52657d;margin-top:4px"></div>
+    </div>
+    <script>
+    (() => {{
+      const b64="{payload}";
+      const filename={safe_name};
+      const message={safe_message};
+      const button=document.getElementById("share_{key}");
+      const status=document.getElementById("share_status_{key}");
+      button.addEventListener("click", async () => {{
+        const raw=atob(b64), bytes=new Uint8Array(raw.length);
+        for(let i=0;i<raw.length;i++) bytes[i]=raw.charCodeAt(i);
+        const file=new File([bytes],filename,{{type:"application/pdf"}});
+        try {{
+          if(navigator.share && navigator.canShare && navigator.canShare({{files:[file]}})) {{
+            await navigator.share({{title:filename,text:message,files:[file]}});
+            status.textContent="Share sheet opened. WhatsApp પસંદ કરીને Send કરો.";
+          }} else {{
+            const url="https://web.whatsapp.com/send?text="+encodeURIComponent(message);
+            window.open(url,"_blank","noopener");
+            status.textContent="WhatsApp ખૂલ્યું. Download કરેલી PDF chat માં attach કરીને મોકલો.";
+          }}
+        }} catch(err) {{
+          if(err && err.name==="AbortError") {{
+            status.textContent="Sharing cancel થયું.";
+          }} else {{
+            window.open("https://web.whatsapp.com/send?text="+encodeURIComponent(message),"_blank","noopener");
+            status.textContent="WhatsApp ખૂલ્યું. PDF download કરીને chat માં attach કરો.";
+          }}
+        }}
+      }});
+    }})();
+    </script>
+    """
+    st.components.v1.html(component_html,height=58,scrolling=False)
+
+
 def page_order_form(edit_id=None):
     if str(current_user().get("role", "staff")).lower() == "member":
         edit_id = None
@@ -851,11 +893,22 @@ def page_order_form(edit_id=None):
     div[class*="st-key-order_item_card_"] [data-testid="stWidgetLabel"] label{font-size:12px!important;font-weight:650!important;color:#29445f!important;}
     div[class*="st-key-order_item_card_"] input{color:#172b43!important;-webkit-text-fill-color:#172b43!important;min-height:38px!important;}
     div[class*="st-key-order_item_card_"] [data-testid="stNumberInput"] button{display:none!important;}
+    .mobile-item-amount{display:none}
     @media(max-width:700px){
-      div[class*="st-key-order_item_card_"]{padding:10px 9px!important;margin-bottom:10px!important;}
-      div[class*="st-key-order_item_card_"] [data-testid="stHorizontalBlock"]{gap:7px!important;flex-wrap:wrap!important;}
-      div[class*="st-key-order_item_card_"] [data-testid="column"]{flex:1 1 calc(50% - 7px)!important;min-width:calc(50% - 7px)!important;width:calc(50% - 7px)!important;}
+      div[class*="st-key-order_item_card_"]{padding:10px 9px!important;margin-bottom:10px!important;overflow:hidden!important;}
+      div[class*="st-key-order_item_card_"] [data-testid="stHorizontalBlock"]{gap:6px!important;flex-wrap:wrap!important;align-items:end!important;}
+      /* SKU gets its own full-width row; sizes stay together; pricing fields sit beside them. */
+      div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(1){flex:0 0 100%!important;min-width:100%!important;width:100%!important;}
+      div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(2),
+      div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(3),
+      div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(4),
+      div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(5){flex:0 0 calc(25% - 5px)!important;min-width:calc(25% - 5px)!important;width:calc(25% - 5px)!important;}
+      div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(6),
+      div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(7),
+      div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(8){flex:0 0 calc(33.333% - 5px)!important;min-width:calc(33.333% - 5px)!important;width:calc(33.333% - 5px)!important;}
       div[class*="st-key-order_item_card_"] input{min-height:40px!important;font-size:14px!important;}
+      div[class*="st-key-order_item_card_"] [data-testid="stWidgetLabel"] label{font-size:11px!important;white-space:normal!important;}
+      .mobile-item-amount{display:block!important;margin-top:7px;padding:7px 10px;background:#eaf3fb;border:1px solid #c8dced;border-radius:7px;text-align:right;font-weight:750;color:#173b5c!important;font-size:13px}
     }
     </style>""",unsafe_allow_html=True)
     last_filled=False
@@ -914,6 +967,7 @@ def page_order_form(edit_id=None):
             st.session_state[total_qty_key]=f"{qty} Pcs"
             item_cols[7].text_input("QTY",disabled=True,key=total_qty_key)
             row_amount=max(0.0,float(rate or 0)*(1-float(disc or 0)/100))*qty
+            st.markdown(f'<div class="mobile-item-amount">Amount: ₹{row_amount:,.2f}</div>',unsafe_allow_html=True)
             rows.append({"sku":sku,"rate":rate,"discount":disc,"sizes":sizes,"qty":qty,"amount":row_amount,"old_item_id":int(old.id) if old is not None else None})
             if ix==row_count-1 and (sku or qty>0): last_filled=True
 
@@ -1051,11 +1105,19 @@ def page_order_form(edit_id=None):
             st.session_state.pop("confirm_clean_order_form",None)
             st.session_state["pending_page"]="New Order"
         pdf_cols=st.columns(3)
-        pdf_cols[0].download_button("Agent PDF Download",pdf_data,file_name=order_pdf_filename(odf),mime="application/pdf",type="primary",key=f"agent_pdf_{oid}",use_container_width=True,on_click=finish_after_pdf_download)
-        pdf_cols[1].download_button("Staff PDF Download",staff_pdf_data,file_name=order_pdf_filename(odf),mime="application/pdf",key=f"staff_pdf_{oid}",use_container_width=True,on_click=finish_after_pdf_download)
+        pdf_filename=order_pdf_filename(odf)
+        pdf_cols[0].download_button("Agent PDF Download",pdf_data,file_name=pdf_filename,mime="application/pdf",type="primary",key=f"agent_pdf_{oid}",use_container_width=True,on_click=finish_after_pdf_download)
+        pdf_cols[1].download_button("Staff PDF Download",staff_pdf_data,file_name=pdf_filename,mime="application/pdf",key=f"staff_pdf_{oid}",use_container_width=True,on_click=finish_after_pdf_download)
         if pdf_cols[2].button("No PDF Download",use_container_width=True,key=f"no_pdf_{oid}"):
             finish_after_pdf_download()
             st.rerun()
+        share_cols=st.columns(2)
+        with share_cols[0]:
+            render_whatsapp_pdf_share(pdf_data,pdf_filename,
+                f"Order #{odf.get('order_no')} - {odf.get('party_name')}",f"agent_{oid}")
+        with share_cols[1]:
+            render_whatsapp_pdf_share(staff_pdf_data,pdf_filename,
+                f"Staff Order #{odf.get('order_no')} - {odf.get('party_name')}",f"staff_{oid}")
 
 
 def page_orders():
@@ -1324,11 +1386,15 @@ def page_dispatch(view='dispatch'):
         div[class*="st-key-dispatch_piece_row_"] input{min-height:38px!important;color:#172b43!important;}
         @media(max-width:700px){
           .dispatch-table-head{display:none!important;}
-          div[class*="st-key-dispatch_piece_row_"]{border-radius:10px!important;margin:0 0 10px!important;padding:10px!important;}
-          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"]{flex-wrap:wrap!important;gap:7px!important;}
-          div[class*="st-key-dispatch_piece_row_"] [data-testid="column"]{flex:1 1 calc(50% - 7px)!important;min-width:calc(50% - 7px)!important;width:calc(50% - 7px)!important;}
-          div[class*="st-key-dispatch_piece_row_"] [data-testid="stCheckbox"] label{min-height:42px!important;font-size:14px!important;}
-          div[class*="st-key-dispatch_piece_row_"] input{font-size:14px!important;}
+          div[class*="st-key-dispatch_piece_row_"]{border:1px solid #cbd8e8!important;border-radius:11px!important;margin:0 0 10px!important;padding:10px!important;background:#fff!important;box-shadow:0 2px 7px rgba(19,43,74,.06)!important;}
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"]{display:flex!important;flex-wrap:wrap!important;gap:8px!important;align-items:stretch!important;}
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="column"]{min-width:0!important;width:auto!important;flex-grow:0!important;}
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="column"]:nth-child(-n+4){flex:0 0 calc(50% - 4px)!important;max-width:calc(50% - 4px)!important;}
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="column"]:nth-child(n+5){flex:0 0 calc(33.333% - 6px)!important;max-width:calc(33.333% - 6px)!important;}
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stMarkdownContainer"] p{font-size:13px!important;line-height:1.35!important;overflow-wrap:anywhere!important;}
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stCheckbox"]{min-height:48px!important;display:flex!important;align-items:center!important;}
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stCheckbox"] label{min-height:44px!important;font-size:13px!important;align-items:center!important;}
+          div[class*="st-key-dispatch_piece_row_"] input{font-size:14px!important;min-height:40px!important;}
         }
         </style>""",unsafe_allow_html=True)
         st.markdown('<div class="dispatch-table-head"><div>Order No.</div><div>Order Date</div><div>SKU Code</div><div>Size</div><div>Dispatch</div><div>Order Qty</div><div>Cancel</div></div>',unsafe_allow_html=True)
@@ -2118,14 +2184,14 @@ if not require_login():
 user=current_user()
 role_name = str(user.get("role", "staff")).lower()
 if role_name == "admin":
-    menu=["Dashboard","Party Master","New Order","Pending to Dispatched","Dispatched Details","Order Reports","Business ERP","Utilities"]
+    menu=["Dashboard","Party Master","New Order","Pending to Dispatched","Dispatched Details","Order Reports","Utilities"]
 elif role_name == "member":
-    menu=["Dashboard","Party Master","New Order","Pending to Dispatched","Dispatched Details","Order Reports","Business ERP","Utilities"]
+    menu=["Dashboard","Party Master","New Order","Pending to Dispatched","Dispatched Details","Order Reports","Utilities"]
 elif role_name == "agent":
     menu=["My Dashboard","My Party Pending Orders","Total Dispatched Orders","Total Cancle Orders"]
 else:
     # Staff is read-only for reports; no order creation, dispatch actions, history or full reports.
-    menu=["Dashboard","Pending to Dispatched","Dispatched Details","Business ERP"]
+    menu=["Dashboard","Pending to Dispatched","Dispatched Details"]
 # Navigation appears in a horizontal row below the brand header on desktop and mobile.
 # Keep role-specific menus and submenu permissions unchanged.
 def _sync_top_navigation():
@@ -2242,17 +2308,7 @@ with st.container(key="top_navigation"):
         dispatch_choice = st.selectbox("Pending to Dispatched", dispatch_options, key="top_pending_dispatch_submenu")
         util_choice = ""
         dispatched_choice = ""
-    elif page == "Business ERP":
-        if role_name in ("admin","member"):
-            erp_options = ["Inventory","Production","Suppliers & Purchase","Quotation","Sales & Payments","Business Analytics","Team & Audit","WhatsApp & Barcode","Tally & Export"]
-        else:
-            erp_options = ["Inventory","Production","Business Analytics"]
-        erp_choice = st.selectbox("Business ERP", erp_options, key="top_erp_submenu")
-        util_choice = ""
-        dispatch_choice = ""
-        dispatched_choice = ""
     elif page == "Utilities":
-        erp_choice = ""
         util_options = ["Order History / Order List"]
         if role_name in ("admin", "member"):
             util_options.extend(["Item Master", "Agent Master"])
@@ -2263,13 +2319,11 @@ with st.container(key="top_navigation"):
         dispatch_choice = ""
         dispatched_choice = ""
     elif page == "Dispatched Details":
-        erp_choice = ""
         dispatched_options = ["Party Wise Dispatched History", "Agent Wise Dispatched History"]
         dispatched_choice = st.selectbox("Dispatched Details", dispatched_options, key="top_dispatched_details_submenu")
         util_choice = ""
         dispatch_choice = ""
     else:
-        erp_choice = ""
         util_choice = ""
         dispatch_choice = ""
         dispatched_choice = ""
@@ -2291,11 +2345,6 @@ elif page=="New Order":
         page_order_form(None)
     else:
         page_order_form(st.session_state.get("edit_order_id"))
-elif page=="Business ERP":
-    if role_name == "staff" and erp_choice not in ("Inventory","Production","Business Analytics"):
-        st.error("આ ERP વિભાગ માટે પરવાનગી નથી.")
-    else:
-        render_erp_module(engine, erp_choice, username=str(user.get("username","")), role=role_name)
 elif page=="Utilities" and util_choice == "Item Master" and role_name in ("admin", "member"): page_sku()
 elif page=="Utilities" and util_choice == "Agent Master" and role_name in ("admin", "member"): page_agents()
 elif page=="Utilities" and util_choice == "Order History / Order List":
