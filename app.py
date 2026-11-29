@@ -21,6 +21,8 @@ st.set_page_config(page_title="SHUBHVASTRA | Order Management", page_icon="🧵"
 
 CSS = """
 <style>
+[data-testid="stDataFrame"] [role="gridcell"], [data-testid="stDataFrame"] [role="columnheader"] {justify-content:center!important;text-align:center!important}
+
 :root{--navy:#132b4a;--blue:#1769aa;--blue2:#eaf3fb;--line:#dfe6ef;--muted:#64748b}
 .stApp{background:#f3f6fa;color:#1d2a3b}.block-container{padding-top:1.35rem;max-width:1500px}
 /* Keep Streamlit header available for native sidebar controls. */
@@ -304,9 +306,9 @@ def order_pdf_bytes(order, items_df, staff_copy=False):
     app_dir = BASE
     trishiv_logo = app_dir / "static" / "trishiv_logo.jpg"
     shubhvastra_logo = app_dir / "static" / "shubhvastra_logo.png"
-    trishiv_left_image = PDFImage(str(trishiv_logo), width=34*mm, height=24*mm, kind="proportional") if trishiv_logo.exists() else Paragraph("<b>TRISHIV ENTERPRISE LLP</b>", small)
-    shubhvastra_right_image = PDFImage(str(shubhvastra_logo), width=55*mm, height=19*mm, kind="proportional") if shubhvastra_logo.exists() else Paragraph("<b>SHUBHVASTRA</b>", small)
-    brand_row = Table([[trishiv_left_image, shubhvastra_right_image]], colWidths=[95*mm, 95*mm], rowHeights=[27*mm], hAlign="LEFT")
+    trishiv_left_image = PDFImage(str(trishiv_logo), width=43*mm, height=29*mm, kind="proportional") if trishiv_logo.exists() else Paragraph("<b>TRISHIV ENTERPRISE LLP</b>", small)
+    shubhvastra_right_image = PDFImage(str(shubhvastra_logo), width=65*mm, height=25*mm, kind="proportional") if shubhvastra_logo.exists() else Paragraph("<b>SHUBHVASTRA</b>", small)
+    brand_row = Table([[trishiv_left_image, shubhvastra_right_image]], colWidths=[95*mm, 95*mm], rowHeights=[32*mm], hAlign="LEFT")
     brand_row.setStyle(TableStyle([
         ("VALIGN",(0,0),(-1,-1),"MIDDLE"),("ALIGN",(0,0),(0,0),"LEFT"),("ALIGN",(1,0),(1,0),"RIGHT"),
         ("LEFTPADDING",(0,0),(-1,-1),0),("RIGHTPADDING",(0,0),(-1,-1),0),
@@ -654,16 +656,16 @@ def page_parties():
         placeholder="Party name, phone, city, state, GST, agent અથવા transport લખો...",
         key="party_master_search_live",
     )
-    df=q("SELECT p.id AS ID,p.party_name AS \"Party Name\",p.phone_number AS Phone,p.address AS Address,p.city AS City,p.state AS State,p.gst_number AS \"Party GST Number\",p.reference AS Reference,COALESCE(a.agent_name,'') AS Agent,p.transport_details AS \"Transport Name\",p.transport_gst_number AS \"Transport ID\" FROM parties p LEFT JOIN agents a ON a.id=p.agent_id ORDER BY p.party_name LIMIT 1000")
+    df=q("SELECT p.party_name AS \"Party Name\",p.phone_number AS \"Phone Number\",p.city AS City,p.state AS State,p.gst_number AS \"Party GST Number\",p.reference AS Reference,COALESCE(a.agent_name,'') AS Agent,p.transport_details AS \"Transport Name\",p.transport_gst_number AS \"Transport ID\",p.address AS Address,p.id AS _party_id FROM parties p LEFT JOIN agents a ON a.id=p.agent_id ORDER BY p.party_name LIMIT 1000")
     if search.strip() and not df.empty:
         needle=search.strip().casefold()
         mask=df.fillna("").astype(str).apply(lambda col: col.str.casefold().str.contains(needle,regex=False)).any(axis=1)
         df=df.loc[mask].reset_index(drop=True)
-    st.dataframe(df,use_container_width=True,hide_index=True)
+    st.dataframe(df.drop(columns=["_party_id"],errors="ignore"),use_container_width=True,hide_index=True)
     if not df.empty:
         if is_admin():
             with st.expander("Edit Selected Party"):
-                pid=st.selectbox("Select Party",df.ID.tolist(),format_func=lambda x:df.loc[df.ID==x,"Party Name"].iloc[0],key="party_edit_id")
+                pid=st.selectbox("Select Party",df["_party_id"].tolist(),format_func=lambda x:df.loc[df["_party_id"]==x,"Party Name"].iloc[0],key="party_edit_id")
                 old=one("SELECT * FROM parties WHERE id=:id",{"id":int(pid)})
                 with st.form("party_edit"):
                     c=st.columns(3); n=c[0].text_input("Party Name",old["party_name"]); p=c[1].text_input("Phone",old["phone_number"]); ref=c[2].selectbox("Reference",REFERENCES,index=REFERENCES.index(old["reference"]) if old["reference"] in REFERENCES else 1)
@@ -674,7 +676,7 @@ def page_parties():
                     if st.form_submit_button("Save Changes",type="primary"):
                         run("UPDATE parties SET party_name=:n,phone_number=:p,address=:a,city=:c,state=:s,gst_number=:g,reference=:r,transport_details=:td,transport_gst_number=:tg,agent_id=:aid WHERE id=:id",{"n":n.strip(),"p":p.strip(),"a":a.strip(),"c":city.strip(),"s":state.strip(),"g":gst.strip(),"r":ref,"td":td.strip(),"tg":tg.strip(),"aid":aid,"id":int(pid)}); st.session_state["party_master_flash"]="Party details successfully updated."; st.rerun()
     if is_admin():
-        df_download(df,"shubhvastra_parties.csv","Export Parties CSV")
+        df_download(df.drop(columns=["_party_id"],errors="ignore"),"shubhvastra_parties.csv","Export Parties CSV")
         export_cols=["Party Name","Phone Number","Address","City","State","Party GST Number","Reference","Agent Name","Transport Name","Transport ID"]
         template_df=pd.DataFrame(columns=export_cols)
         template_buffer=io.BytesIO()
@@ -686,7 +688,7 @@ def page_parties():
             st.warning("Excel Template માટે openpyxl package ઉપલબ્ધ નથી. requirements.txt update કરીને app redeploy કરો; ત્યાં સુધી CSV Import/Export વાપરી શકો છો.")
             df_download(template_df,"Shubhvastra_Party_Import_Template.csv","Download Party CSV Template")
         st.subheader("Import Parties Excel / CSV")
-        st.caption("Excel columns: Party Name, Phone Number, Address, City, State, Party GST Number, Reference, Agent Name, Transport Name, Transport ID")
+        
         uploaded=st.file_uploader("Party Excel અથવા CSV upload કરો",type=["csv","xlsx"],key="party_csv_excel")
     else:
         uploaded=None
@@ -1041,10 +1043,9 @@ def page_order_form(edit_id=None):
             st.session_state.pop("confirm_clean_order_form",None)
             st.session_state["pending_page"]="New Order"
         pdf_cols=st.columns(3)
-        pdf_cols[0].download_button("Agent PDF",pdf_data,file_name=order_pdf_filename(odf),mime="application/pdf",type="primary",key=f"agent_pdf_{oid}",use_container_width=True,on_click=finish_after_pdf_download)
-        pdf_cols[1].download_button("Staff PDF",pdf_data,file_name=order_pdf_filename(odf),mime="application/pdf",key=f"staff_pdf_full_{oid}",use_container_width=True,on_click=finish_after_pdf_download)
-        pdf_cols[2].download_button("Staff ORDER PDF",staff_pdf_data,file_name=order_pdf_filename(odf),mime="application/pdf",key=f"staff_order_pdf_{oid}",use_container_width=True,on_click=finish_after_pdf_download)
-        if st.button("No — Continue Without PDF",use_container_width=True):
+        pdf_cols[0].download_button("Agent PDF Download",pdf_data,file_name=order_pdf_filename(odf),mime="application/pdf",type="primary",key=f"agent_pdf_{oid}",use_container_width=True,on_click=finish_after_pdf_download)
+        pdf_cols[1].download_button("Staff PDF Download",staff_pdf_data,file_name=order_pdf_filename(odf),mime="application/pdf",key=f"staff_pdf_{oid}",use_container_width=True,on_click=finish_after_pdf_download)
+        if pdf_cols[2].button("No PDF Download",use_container_width=True,key=f"no_pdf_{oid}"):
             finish_after_pdf_download()
             st.rerun()
 
@@ -1305,7 +1306,7 @@ def page_dispatch(view='dispatch'):
         df=df[df['Pending Qty']>0]
         # Responsive table on desktop and labelled, touch-friendly fields on mobile.
         st.markdown("""<style>
-        .dispatch-table-head{display:grid;grid-template-columns:1.0fr 1.05fr 1.0fr .62fr .75fr .7fr 1.0fr 1.35fr .65fr;gap:8px;padding:9px 10px;background:#173b5c;color:#fff;border-radius:8px 8px 0 0;font-weight:700;font-size:13px;}
+        .dispatch-table-head{display:grid;grid-template-columns:1.0fr 1.05fr 1.0fr .62fr .75fr .7fr .65fr;gap:8px;padding:9px 10px;background:#173b5c;color:#fff;border-radius:8px 8px 0 0;font-weight:700;font-size:13px;}
         div[class*="st-key-dispatch_piece_row_"]{border:1px solid #d4deea!important;border-radius:0!important;background:#fff!important;padding:9px 10px!important;margin:0!important;}
         div[class*="st-key-dispatch_piece_row_"] [data-testid="stVerticalBlock"]{gap:.35rem!important;}
         div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"]{gap:8px!important;align-items:center!important;}
@@ -1322,8 +1323,7 @@ def page_dispatch(view='dispatch'):
           div[class*="st-key-dispatch_piece_row_"] input{font-size:14px!important;}
         }
         </style>""",unsafe_allow_html=True)
-        st.markdown('<div class="dispatch-table-head"><div>Order No.</div><div>Order Date</div><div>SKU Code</div><div>Size</div><div>Dispatch</div><div>Order Qty</div><div>Bill No.</div><div>Details</div><div>Cancel</div></div>',unsafe_allow_html=True)
-        dispatch_date_selected = st.date_input('Dispatch Date', value=date.today(), key=f'dispatch_date_{int(pid)}')
+        st.markdown('<div class="dispatch-table-head"><div>Order No.</div><div>Order Date</div><div>SKU Code</div><div>Size</div><div>Dispatch</div><div>Order Qty</div><div>Cancel</div></div>',unsafe_allow_html=True)
         selected=[]
         for _,r in df.iterrows():
             size_id=int(r['size_id']); pending=int(r['Pending Qty'])
@@ -1333,7 +1333,7 @@ def page_dispatch(view='dispatch'):
                 dispatch_checked=bool(st.session_state.get(dispatch_key,False))
                 cancel_checked=bool(st.session_state.get(cancel_key,False))
                 with st.container(key=f'dispatch_piece_row_{token}',border=False):
-                    cells=st.columns([1.0,1.05,1.0,.62,.75,.7,1.0,1.35,.65])
+                    cells=st.columns([1.0,1.05,1.0,.62,.75,.7,.65])
                     cells[0].markdown(f'**Order No.**  \n{r["Order No."]}')
                     cells[1].markdown(f'**Order Date**  \n{pd.to_datetime(r["Order Date"]).strftime("%d-%m-%Y")}')
                     cells[2].markdown(f'**SKU Code**  \n{r["SKU Code"]}')
@@ -1343,14 +1343,45 @@ def page_dispatch(view='dispatch'):
                     else:
                         cells[4].markdown('**Dispatch**  \n—')
                     cells[5].markdown("**Order Qty**  \n1 Pcs")
-                    invoice_no=cells[6].text_input('Bill No.',key=f'piece_invoice_{token}')
-                    details=cells[7].text_input('Details',value=str(r['Details'] or ''),key=f'piece_details_{token}')
                     if not dispatch_checked:
-                        cancel_checked=cells[8].checkbox('Cancel',key=cancel_key)
+                        cancel_checked=cells[6].checkbox('Cancel',key=cancel_key)
                     else:
-                        cells[8].markdown('**Cancel**  \n—')
+                        cells[6].markdown('**Cancel**  \n—')
                     if dispatch_checked or cancel_checked:
-                        selected.append((size_id,str(r['Size']),invoice_no,details,'dispatch' if dispatch_checked else 'cancel',token))
+                        selected.append((size_id,str(r['Size']),'','', 'dispatch' if dispatch_checked else 'cancel',token))
+        # Bill number and details are entered once per selected Order + SKU, below the rows.
+        selected_group_meta={}
+        for _,r in df.iterrows():
+            group_key=(int(r["Order No."]),str(r["SKU Code"]))
+            selected_group_meta[group_key]=r
+        active_groups=[]
+        for item in selected:
+            size_id=item[0]
+            match=df.loc[df["size_id"].astype(int)==int(size_id)]
+            if not match.empty:
+                rr=match.iloc[0]
+                gk=(int(rr["Order No."]),str(rr["SKU Code"]))
+                if gk not in active_groups: active_groups.append(gk)
+        group_values={}
+        if active_groups:
+            st.markdown("#### Bill No. & Details (Order / Product Wise)")
+            for gi,gk in enumerate(active_groups):
+                rr=selected_group_meta[gk]
+                st.markdown(f"**Order #{gk[0]} — {gk[1]}**")
+                dc=st.columns(2)
+                bill=dc[0].text_input("Bill No.",key=f"dispatch_group_bill_{pid}_{gi}")
+                detail=dc[1].text_input("Details",value=str(rr.get("Details") or ""),key=f"dispatch_group_details_{pid}_{gi}")
+                group_values[gk]=(bill,detail)
+        # Apply the single product-level Bill/Details values to every selected size-piece.
+        selected_with_details=[]
+        for size_id,sz,_bill,_detail,action,token in selected:
+            match=df.loc[df["size_id"].astype(int)==int(size_id)]
+            rr=match.iloc[0]
+            gk=(int(rr["Order No."]),str(rr["SKU Code"]))
+            bill,detail=group_values.get(gk,("",""))
+            selected_with_details.append((size_id,sz,bill,detail,action,token))
+        selected=selected_with_details
+        dispatch_date_selected = st.date_input('Dispatch Date', value=date.today(), key=f'dispatch_date_{int(pid)}')
         if st.button('Save to Dispatched',type='primary',use_container_width=True,key='save_to_dispatched'):
             if not selected:
                 st.info('પહેલાં Dispatch અથવા Cancel checkbox પસંદ કરો.')
@@ -1375,7 +1406,7 @@ def page_dispatch(view='dispatch'):
                             else:
                                 conn.execute(text('INSERT INTO order_size_cancellations(order_size_id,qty,details) VALUES(:id,1,:details)'),{'id':size_id,'details':details})
                     for key in list(st.session_state):
-                        if key.startswith(('piece_dispatch_','piece_cancel_','piece_details_','piece_invoice_')): st.session_state.pop(key,None)
+                        if key.startswith(('piece_dispatch_','piece_cancel_','piece_details_','piece_invoice_','dispatch_group_bill_','dispatch_group_details_')): st.session_state.pop(key,None)
                     st.session_state.pop('dispatch_party_select',None)
                     st.success('Selected pieces Dispatched / Cancelled માં save થયા.')
                     st.rerun()
@@ -1416,8 +1447,15 @@ def page_dispatch(view='dispatch'):
     if shown.empty:
         st.info('No pending orders found for the selected filter.')
     else:
-        st.dataframe(shown,use_container_width=True,hide_index=True)
+        st.dataframe(shown,use_container_width=True,hide_index=True,
+                     column_config={c:st.column_config.Column(c,alignment="center") for c in shown.columns})
         st.caption(f'Total pending pieces: {int(shown["Qty"].sum())} · Amount: ₹{shown["Amount"].sum():,.2f}')
+        if view in ("party","agent"):
+            dl_report=st.columns(2)
+            dl_report[0].download_button("Download PDF",pending_report_pdf_bytes(labels[view],shown),
+                file_name=filename,mime="application/pdf",key=f"{view}_pending_report_pdf",use_container_width=True)
+            dl_report[1].download_button("Download CSV Excel Sheet",shown.to_csv(index=False).encode("utf-8-sig"),
+                file_name=filename.replace(".pdf",".csv"),mime="text/csv",key=f"{view}_pending_report_csv",use_container_width=True)
         if view=='sku':
             sku_csv=shown.to_csv(index=False).encode('utf-8-sig')
             sku_pdf=pending_report_pdf_bytes('SKU Wise Pending Report',shown)
@@ -1544,7 +1582,7 @@ def page_cancelled_orders():
     st.title('Cancelled Orders')
     cancelled=q("""SELECT p.party_name AS \"Party Name\",COALESCE(a.agent_name,'—') AS \"Agent Name\",o.order_no AS \"Order No.\",o.order_date AS \"Order Date\",i.particulars AS \"SKU Code\",s.size_code AS Size,s.ordered_qty AS \"Order Qty\",s.cancelled AS Cancelled FROM orders o JOIN parties p ON p.id=o.party_id LEFT JOIN agents a ON a.id=p.agent_id JOIN order_items i ON i.order_id=o.id JOIN order_item_sizes s ON s.order_item_id=i.id WHERE o.cancelled=1 OR s.cancelled=1 OR EXISTS(SELECT 1 FROM order_size_cancellations c WHERE c.order_size_id=s.id) ORDER BY o.order_no DESC""")
     if cancelled.empty: st.info('Cancelled orders નથી.')
-    else: st.dataframe(cancelled,use_container_width=True,hide_index=True)
+    else: st.dataframe(cancelled,use_container_width=True,hide_index=True,column_config={c:st.column_config.Column(c,alignment='center') for c in cancelled.columns})
     st.download_button('Download Cancelled PDF',pending_report_pdf_bytes('Cancelled Orders',cancelled),file_name='shubhvastra_cancelled_orders.pdf',mime='application/pdf',key='utilities_cancelled_pdf')
 
 def party_order_summary_pdf(df, totals):
@@ -1575,8 +1613,55 @@ def _party_order_detail_rows(party_id):
     rows["Order Amount"]=rows["Ordered Qty"]*rows["Rate"]*net
     rows["Dispatched Amount"]=rows["Dispatched Qty"]*rows["Rate"]*net
     rows["Pending Amount"]=rows["Pending Qty"]*rows["Rate"]*net
-    return rows.drop(columns=["order_id","Cancelled Qty"])
+    group=["Order No","Order Date","SKU Code","Rate","Discount %"]
+    pivot=rows.pivot_table(index=group,columns="Size",values=["Ordered Qty","Dispatched Qty","Pending Qty"],aggfunc="sum",fill_value=0)
+    pivot.columns=[f"{metric} {size}" for metric,size in pivot.columns]
+    pivot=pivot.reset_index()
+    for size in ("M","L","XL","XXL"):
+        for metric in ("Ordered Qty","Dispatched Qty","Pending Qty"):
+            col=f"{metric} {size}"
+            if col not in pivot.columns: pivot[col]=0
+    for metric in ("Ordered Qty","Dispatched Qty","Pending Qty"):
+        pivot[metric]=sum(pivot[f"{metric} {sz}"] for sz in ("M","L","XL","XXL"))
+    net2=1-pd.to_numeric(pivot["Discount %"],errors="coerce").fillna(0)/100
+    pivot["Order Amount"]=pivot["Ordered Qty"]*pivot["Rate"]*net2
+    pivot["Dispatched Amount"]=pivot["Dispatched Qty"]*pivot["Rate"]*net2
+    pivot["Pending Amount"]=pivot["Pending Qty"]*pivot["Rate"]*net2
+    return pivot[["Order No","Order Date","SKU Code","M","L","XL","XXL",
+                  "Ordered Qty","Dispatched Qty","Pending Qty","Rate","Discount %",
+                  "Order Amount","Dispatched Amount","Pending Amount"]]
 
+
+
+def party_order_combined_pdf(party_name, total_df, pending_df, dispatched_df):
+    """One PDF containing three separately titled order tables."""
+    buff=io.BytesIO()
+    doc=SimpleDocTemplate(buff,pagesize=landscape(A4),rightMargin=8*mm,leftMargin=8*mm,topMargin=8*mm,bottomMargin=8*mm)
+    styles=getSampleStyleSheet()
+    story=[Paragraph(f"{party_name} — TOTAL ORDER REPORT",styles["Title"]),Spacer(1,3*mm)]
+    def add_section(title, frame):
+        story.append(Paragraph(title,styles["Heading2"]))
+        cols=[c for c in ["Order No","Order Date","SKU Code","M","L","XL","XXL","Ordered Qty","Dispatched Qty","Pending Qty","Order Amount","Dispatched Amount","Pending Amount"] if c in frame.columns]
+        data=[cols]
+        for _,row in frame.iterrows():
+            data.append([str(row.get(c,"")) for c in cols])
+        if len(data)==1:
+            data.append(["No records"]+[""]*(len(cols)-1))
+        widths=[17*mm,20*mm,42*mm,10*mm,10*mm,10*mm,10*mm,17*mm,19*mm,16*mm,23*mm,25*mm,23*mm]
+        widths=widths[:len(cols)]
+        t=Table(data,repeatRows=1,colWidths=widths,hAlign="LEFT")
+        t.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#173b5c")),
+            ("TEXTCOLOR",(0,0),(-1,0),colors.white),("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),
+            ("FONTSIZE",(0,0),(-1,-1),6.5),("GRID",(0,0),(-1,-1),.35,colors.grey),
+            ("ALIGN",(0,0),(-1,-1),"CENTER"),("VALIGN",(0,0),(-1,-1),"MIDDLE"),
+            ("LEFTPADDING",(0,0),(-1,-1),2),("RIGHTPADDING",(0,0),(-1,-1),2),
+            ("TOPPADDING",(0,0),(-1,-1),3),("BOTTOMPADDING",(0,0),(-1,-1),3)]))
+        story.extend([t,Spacer(1,3*mm)])
+    add_section("Total Order List",total_df)
+    add_section("Total Pending Order List",pending_df)
+    add_section("Total Dispatched Order List",dispatched_df)
+    doc.build(story)
+    return buff.getvalue()
 
 def page_reports():
     st.title("Order Reports")
@@ -1615,6 +1700,10 @@ def page_reports():
     if details.empty: st.info("આ Party માટે Order Details ઉપલબ્ધ નથી."); return
     pending=details[pd.to_numeric(details["Pending Qty"],errors="coerce").fillna(0)>0].copy()
     dispatched=details[pd.to_numeric(details["Dispatched Qty"],errors="coerce").fillna(0)>0].copy()
+    combined_pdf=party_order_combined_pdf(party_name,details,pending,dispatched)
+    safe_party="".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in party_name).strip("_") or "Party"
+    st.download_button("Total Report",combined_pdf,file_name=f"{safe_party}_Total_Report.pdf",
+                       mime="application/pdf",key=f"party_{pid}_combined_total_report",type="primary")
     tabs=st.tabs(["Total Order List","Total Pending Order List","Total Dispatched Order List"])
     for tab,df,title,slug,qtycol,amtcol in [
         (tabs[0],details,"Total Order List","total_orders","Ordered Qty","Order Amount"),
@@ -1924,40 +2013,35 @@ def restore_full_backup(uploaded_bytes, uploaded_name):
             return _date.fromisoformat(str(value)[:10])
         return value
 
-    counts = {table: len(payload[table]) for table in table_order}
-    # Transaction makes the replacement all-or-nothing. Child tables are cleared first.
+    # Incremental merge: keep every existing live row and add only rows whose
+    # primary/unique keys are not already present. No DELETE/REPLACE is performed.
+    counts = {}
     with engine.begin() as conn:
-        for table in reversed(table_order):
-            conn.execute(text(f'DELETE FROM "{table}"'))
         for table in table_order:
             cols = source_columns[table]
-            if not cols or not payload[table]:
-                continue
-            names = ", ".join(f'"{c}"' for c in cols)
-            binds = ", ".join(f":v{i}" for i in range(len(cols)))
-            stmt = text(f'INSERT INTO "{table}" ({names}) VALUES ({binds})')
-            records = []
-            for row in payload[table]:
-                records.append({f"v{i}": convert_value(row.get(col), live_columns[table][col])
-                                for i, col in enumerate(cols)})
-            conn.execute(stmt, records)
+            inserted = 0
+            if cols and payload[table]:
+                names = ", ".join(f'"{c}"' for c in cols)
+                binds = ", ".join(f":v{i}" for i in range(len(cols)))
+                prefix = "INSERT OR IGNORE" if engine.dialect.name == "sqlite" else "INSERT"
+                suffix = "" if engine.dialect.name == "sqlite" else " ON CONFLICT DO NOTHING"
+                stmt = text(f'{prefix} INTO "{table}" ({names}) VALUES ({binds}){suffix}')
+                for row in payload[table]:
+                    values = {f"v{i}": convert_value(row.get(col), live_columns[table][col])
+                              for i, col in enumerate(cols)}
+                    result = conn.execute(stmt, values)
+                    if result.rowcount and result.rowcount > 0:
+                        inserted += 1
+            counts[table] = inserted
 
-        # Explicit IDs are restored; advance PostgreSQL identity sequences past them.
         if engine.dialect.name == "postgresql":
             for table in table_order:
-                conn.execute(text("""
-                    SELECT setval(
-                        pg_get_serial_sequence(:table_name, 'id'),
-                        COALESCE((SELECT MAX(id) FROM """ + table + """), 1),
-                        EXISTS (SELECT 1 FROM """ + table + """)
-                    )
-                """), {"table_name": table})
-
-        # Verify the restored record counts inside the same transaction.
-        for table, expected in counts.items():
-            actual = conn.execute(text(f'SELECT COUNT(*) FROM "{table}"')).scalar_one()
-            if int(actual) != expected:
-                raise RuntimeError(f"{table} restore count mismatch: {actual} != {expected}")
+                if "id" in live_columns[table]:
+                    conn.execute(text(
+                        "SELECT setval(pg_get_serial_sequence(:table_name, 'id'), "
+                        "GREATEST(COALESCE((SELECT MAX(id) FROM " + table + "),1),1), "
+                        "EXISTS (SELECT 1 FROM " + table + "))"
+                    ), {"table_name": table})
 
     return counts
 
@@ -2002,9 +2086,9 @@ def page_backup_restore():
         st.error(f"Backup બનાવવામાં સમસ્યા: {e}")
     st.divider()
     st.subheader("2. Restore / Upload Previous Backup")
-    st.warning("Restore કરવાથી હાલના app ના records upload કરેલા backup મુજબ replace થશે. પહેલાં હાલના database નો backup download કરી રાખો. Uploaded backup file માં કોઈ ફેરફાર થતો નથી.")
+    st.warning("Restore કરવાથી uploaded backup માંથી હાલના database માં ન હોય તેવા records જ ઉમેરાશે. હાલના records delete કે overwrite નહીં થાય. Duplicate primary/unique key records ફરી ઉમેરાશે નહીં.")
     uploaded_backup = st.file_uploader("Backup ZIP અથવા database file (.db, .sqlite, .sqlite3) upload કરો", type=["zip", "db", "sqlite", "sqlite3"], key="full_backup_restore")
-    confirm_restore = st.checkbox("હું સમજું છું કે Restore કરવાથી હાલનો data replace થશે.", key="confirm_full_restore")
+    confirm_restore = st.checkbox("હું સમજું છું કે Restore ફક્ત નવા records ઉમેરશે; હાલનો data delete/overwrite નહીં થાય.", key="confirm_full_restore")
     if st.button("Restore Uploaded Backup", type="primary", disabled=(uploaded_backup is None or not confirm_restore)):
         try:
             counts = restore_full_backup(uploaded_backup.getvalue(), uploaded_backup.name)
