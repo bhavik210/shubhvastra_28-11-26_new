@@ -1599,6 +1599,7 @@ def party_order_summary_pdf(df, totals):
 
 
 def _party_order_detail_rows(party_id):
+    """Return one row per Order/SKU with M, L, XL and XXL quantities as columns."""
     rows=q("""SELECT o.id AS order_id,o.order_no AS "Order No",o.order_date AS "Order Date",
         i.particulars AS "SKU Code",s.size_code AS Size,s.ordered_qty AS "Ordered Qty",
         COALESCE((SELECT SUM(d.qty) FROM order_dispatches d WHERE d.order_size_id=s.id),0) AS "Dispatched Qty",
@@ -1606,30 +1607,39 @@ def _party_order_detail_rows(party_id):
         i.piece_rate AS Rate,COALESCE(i.discount,0) AS "Discount %"
         FROM orders o JOIN order_items i ON i.order_id=o.id JOIN order_item_sizes s ON s.order_item_id=i.id
         WHERE o.party_id=:pid AND o.cancelled=0 ORDER BY o.order_date DESC,o.order_no DESC,i.sr_no,s.size_code""",{"pid":int(party_id)})
+    output_columns=["Order No","Order Date","SKU Code","M","L","XL","XXL",
+                    "Ordered Qty","Dispatched Qty","Pending Qty","Rate","Discount %",
+                    "Order Amount","Dispatched Amount","Pending Amount"]
     if rows.empty:
-        return pd.DataFrame(columns=["Order No","Order Date","SKU Code","Size","Ordered Qty","Dispatched Qty","Pending Qty","Rate","Discount %","Order Amount","Dispatched Amount","Pending Amount"])
+        return pd.DataFrame(columns=output_columns)
+
+    # Normalize numeric fields before aggregation.
+    for col in ("Ordered Qty","Dispatched Qty","Cancelled Qty","Rate","Discount %"):
+        rows[col]=pd.to_numeric(rows[col],errors="coerce").fillna(0)
+    rows["Size"]=rows["Size"].astype(str).str.upper().str.strip()
     rows["Pending Qty"]=(rows["Ordered Qty"]-rows["Dispatched Qty"]-rows["Cancelled Qty"]).clip(lower=0)
-    net=1-pd.to_numeric(rows["Discount %"],errors="coerce").fillna(0)/100
-    rows["Order Amount"]=rows["Ordered Qty"]*rows["Rate"]*net
-    rows["Dispatched Amount"]=rows["Dispatched Qty"]*rows["Rate"]*net
-    rows["Pending Amount"]=rows["Pending Qty"]*rows["Rate"]*net
     group=["Order No","Order Date","SKU Code","Rate","Discount %"]
-    pivot=rows.pivot_table(index=group,columns="Size",values=["Ordered Qty","Dispatched Qty","Pending Qty"],aggfunc="sum",fill_value=0)
-    pivot.columns=[f"{metric} {size}" for metric,size in pivot.columns]
-    pivot=pivot.reset_index()
+
+    # Pivot only ordered quantity into size columns. This avoids the previous
+    # MultiIndex pivot labels ("Ordered Qty M") that caused KeyError for M/L/XL/XXL.
+    size_pivot=(rows.groupby(group+["Size"],dropna=False)["Ordered Qty"]
+                    .sum().unstack("Size",fill_value=0).reset_index())
     for size in ("M","L","XL","XXL"):
-        for metric in ("Ordered Qty","Dispatched Qty","Pending Qty"):
-            col=f"{metric} {size}"
-            if col not in pivot.columns: pivot[col]=0
-    for metric in ("Ordered Qty","Dispatched Qty","Pending Qty"):
-        pivot[metric]=sum(pivot[f"{metric} {sz}"] for sz in ("M","L","XL","XXL"))
-    net2=1-pd.to_numeric(pivot["Discount %"],errors="coerce").fillna(0)/100
-    pivot["Order Amount"]=pivot["Ordered Qty"]*pivot["Rate"]*net2
-    pivot["Dispatched Amount"]=pivot["Dispatched Qty"]*pivot["Rate"]*net2
-    pivot["Pending Amount"]=pivot["Pending Qty"]*pivot["Rate"]*net2
-    return pivot[["Order No","Order Date","SKU Code","M","L","XL","XXL",
-                  "Ordered Qty","Dispatched Qty","Pending Qty","Rate","Discount %",
-                  "Order Amount","Dispatched Amount","Pending Amount"]]
+        if size not in size_pivot.columns:
+            size_pivot[size]=0
+
+    totals=(rows.groupby(group,dropna=False,as_index=False)
+                .agg({"Ordered Qty":"sum","Dispatched Qty":"sum","Pending Qty":"sum"}))
+    result=size_pivot.merge(totals,on=group,how="left")
+    for size in ("M","L","XL","XXL"):
+        result[size]=pd.to_numeric(result[size],errors="coerce").fillna(0).astype(int)
+    for col in ("Ordered Qty","Dispatched Qty","Pending Qty"):
+        result[col]=pd.to_numeric(result[col],errors="coerce").fillna(0).astype(int)
+    net=1-pd.to_numeric(result["Discount %"],errors="coerce").fillna(0)/100
+    result["Order Amount"]=result["Ordered Qty"]*result["Rate"]*net
+    result["Dispatched Amount"]=result["Dispatched Qty"]*result["Rate"]*net
+    result["Pending Amount"]=result["Pending Qty"]*result["Rate"]*net
+    return result.reindex(columns=output_columns)
 
 
 
