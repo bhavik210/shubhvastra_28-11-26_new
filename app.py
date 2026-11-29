@@ -1349,39 +1349,24 @@ def page_dispatch(view='dispatch'):
                         cells[6].markdown('**Cancel**  \n—')
                     if dispatch_checked or cancel_checked:
                         selected.append((size_id,str(r['Size']),'','', 'dispatch' if dispatch_checked else 'cancel',token))
-        # Bill number and details are entered once per selected Order + SKU, below the rows.
-        selected_group_meta={}
-        for _,r in df.iterrows():
-            group_key=(int(r["Order No."]),str(r["SKU Code"]))
-            selected_group_meta[group_key]=r
-        active_groups=[]
-        for item in selected:
-            size_id=item[0]
-            match=df.loc[df["size_id"].astype(int)==int(size_id)]
-            if not match.empty:
-                rr=match.iloc[0]
-                gk=(int(rr["Order No."]),str(rr["SKU Code"]))
-                if gk not in active_groups: active_groups.append(gk)
-        group_values={}
-        if active_groups:
-            st.markdown("#### Bill No. & Details (Order / Product Wise)")
-            for gi,gk in enumerate(active_groups):
-                rr=selected_group_meta[gk]
-                st.markdown(f"**Order #{gk[0]} — {gk[1]}**")
-                dc=st.columns(2)
-                bill=dc[0].text_input("Bill No.",key=f"dispatch_group_bill_{pid}_{gi}")
-                detail=dc[1].text_input("Details",value=str(rr.get("Details") or ""),key=f"dispatch_group_details_{pid}_{gi}")
-                group_values[gk]=(bill,detail)
-        # Apply the single product-level Bill/Details values to every selected size-piece.
+        # One Bill No. and one Details entry apply to every selected dispatch row,
+        # even when the selection contains multiple Order Forms / SKUs.
+        st.markdown("#### Dispatch Information")
+        info_cols=st.columns([1.0,1.5,1.5])
+        dispatch_date_selected=info_cols[0].date_input(
+            "Delivery / Dispatch Date", value=date.today(), key=f'dispatch_date_{int(pid)}')
+        shared_bill_no=info_cols[1].text_input(
+            "Bill No.", key=f'dispatch_shared_bill_{int(pid)}')
+        shared_details=info_cols[2].text_input(
+            "Details", key=f'dispatch_shared_details_{int(pid)}')
+
+        # Apply the same Bill No. and Details to every selected dispatched piece.
         selected_with_details=[]
         for size_id,sz,_bill,_detail,action,token in selected:
-            match=df.loc[df["size_id"].astype(int)==int(size_id)]
-            rr=match.iloc[0]
-            gk=(int(rr["Order No."]),str(rr["SKU Code"]))
-            bill,detail=group_values.get(gk,("",""))
+            bill=shared_bill_no.strip() if action=='dispatch' else ''
+            detail=shared_details.strip()
             selected_with_details.append((size_id,sz,bill,detail,action,token))
         selected=selected_with_details
-        dispatch_date_selected = st.date_input('Dispatch Date', value=date.today(), key=f'dispatch_date_{int(pid)}')
         if st.button('Save to Dispatched',type='primary',use_container_width=True,key='save_to_dispatched'):
             if not selected:
                 st.info('પહેલાં Dispatch અથવા Cancel checkbox પસંદ કરો.')
@@ -1406,7 +1391,7 @@ def page_dispatch(view='dispatch'):
                             else:
                                 conn.execute(text('INSERT INTO order_size_cancellations(order_size_id,qty,details) VALUES(:id,1,:details)'),{'id':size_id,'details':details})
                     for key in list(st.session_state):
-                        if key.startswith(('piece_dispatch_','piece_cancel_','piece_details_','piece_invoice_','dispatch_group_bill_','dispatch_group_details_')): st.session_state.pop(key,None)
+                        if key.startswith(('piece_dispatch_','piece_cancel_','piece_details_','piece_invoice_','dispatch_group_bill_','dispatch_group_details_','dispatch_shared_bill_','dispatch_shared_details_')): st.session_state.pop(key,None)
                     st.session_state.pop('dispatch_party_select',None)
                     st.success('Selected pieces Dispatched / Cancelled માં save થયા.')
                     st.rerun()
