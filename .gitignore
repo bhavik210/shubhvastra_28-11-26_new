@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.streamlit/secrets.toml
+shubhvastra_local.db
+*.db
+*.sqlite
+*.sqlite3
+backups/

@@ -904,9 +904,19 @@ def page_order_form(edit_id=None):
       div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(3),
       div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(4),
       div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(5){flex:0 0 calc(25% - 5px)!important;width:calc(25% - 5px)!important;max-width:calc(25% - 5px)!important;}
-      div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(6),
-      div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(7),
-      div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(8){flex:0 0 calc(33.333% - 5px)!important;width:calc(33.333% - 5px)!important;max-width:calc(33.333% - 5px)!important;}
+      /* Mobile order: M, L, XL, XXL, Qty, Discount, Amount. WSP Rate remains desktop-only. */
+      div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(2),
+      div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(3),
+      div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(4),
+      div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(5),
+      div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(8){flex:0 0 calc(20% - 5px)!important;width:calc(20% - 5px)!important;max-width:calc(20% - 5px)!important;}
+      div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(8){order:6!important;}
+      div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(6){flex:0 0 100%!important;width:100%!important;max-width:100%!important;order:7!important;}
+      div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(7){display:none!important;}
+      div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(2){order:2!important;}
+      div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(3){order:3!important;}
+      div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(4){order:4!important;}
+      div[class*="st-key-order_item_card_"] [data-testid="column"]:nth-child(5){order:5!important;}
       div[class*="st-key-order_item_card_"] input{min-height:40px!important;font-size:14px!important;}
       div[class*="st-key-order_item_card_"] [data-testid="stWidgetLabel"] label{font-size:11px!important;white-space:normal!important;}
       .mobile-item-amount{display:block!important;margin-top:7px;padding:7px 10px;background:#eaf3fb;border:1px solid #c8dced;border-radius:7px;text-align:right;font-weight:750;color:#173b5c!important;font-size:13px}
@@ -1112,13 +1122,8 @@ def page_order_form(edit_id=None):
         if pdf_cols[2].button("No PDF Download",use_container_width=True,key=f"no_pdf_{oid}"):
             finish_after_pdf_download()
             st.rerun()
-        share_cols=st.columns(2)
-        with share_cols[0]:
-            render_whatsapp_pdf_share(pdf_data,pdf_filename,
-                f"Order #{odf.get('order_no')} - {odf.get('party_name')}",f"agent_{oid}")
-        with share_cols[1]:
-            render_whatsapp_pdf_share(staff_pdf_data,pdf_filename,
-                f"Staff Order #{odf.get('order_no')} - {odf.get('party_name')}",f"staff_{oid}")
+        render_whatsapp_pdf_share(pdf_data,pdf_filename,
+            f"Order #{odf.get('order_no')} - {odf.get('party_name')}",f"order_{oid}")
 
 
 def page_orders():
@@ -2153,6 +2158,9 @@ def page_settings():
     
 def page_backup_restore():
     st.title("Backup & Restore")
+    restore_notice = st.session_state.pop("restore_success_notice", None)
+    if restore_notice:
+        st.success(restore_notice)
     st.info("તમારો સંપૂર્ણ app data backup ZIP માં download કરો. પછી જરૂર પડે ત્યારે આ ZIP upload કરીને data restore કરી શકો છો.")
     st.subheader("Database Status")
     st.write(f"Database engine: **{engine.dialect.name}**")
@@ -2186,7 +2194,10 @@ def page_backup_restore():
     if st.button("Restore Uploaded Backup", type="primary", disabled=(uploaded_backup is None or not confirm_restore)):
         try:
             counts = restore_full_backup(uploaded_backup.getvalue(), uploaded_backup.name)
-            st.success("Backup restore સફળ થયું. Restored records: " + " · ".join(f"{name}: {count}" for name, count in counts.items()))
+            st.session_state["restore_success_notice"] = (
+                "Backup Restored Successfully! ઉમેરાયેલા નવા records: " +
+                " · ".join(f"{name}: {count}" for name, count in counts.items())
+            )
             st.rerun()
         except Exception as e:
             st.error(f"Restore નિષ્ફળ ગયું: {e}")
