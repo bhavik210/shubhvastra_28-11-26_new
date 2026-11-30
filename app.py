@@ -1385,47 +1385,33 @@ def page_dispatch(view='dispatch'):
         div[class*="st-key-dispatch_piece_row_"] [data-testid="stMarkdownContainer"] p{margin:0!important;color:#172b43!important;font-size:13px!important;}
         div[class*="st-key-dispatch_piece_row_"] [data-testid="stWidgetLabel"] label{font-size:12px!important;font-weight:650!important;color:#29445f!important;}
         div[class*="st-key-dispatch_piece_row_"] input{min-height:38px!important;color:#172b43!important;}
+        .dispatch-mobile-meta{display:none;}
         @media(max-width:1100px){
           .dispatch-table-head{display:none!important;}
-          div[class*="st-key-dispatch_piece_row_"]{border:1px solid #cbd8e8!important;border-radius:11px!important;margin:0 0 10px!important;padding:10px!important;background:#fff!important;box-shadow:0 2px 7px rgba(19,43,74,.06)!important;}
-          /* Force Streamlit columns to stay in compact rows on phones.
-             Support both current and legacy Streamlit column test IDs. */
-          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"]{
-            display:flex!important;flex-direction:row!important;flex-wrap:wrap!important;
-            gap:8px!important;align-items:stretch!important;width:100%!important;
-          }
+          div[class*="st-key-dispatch_piece_row_"]{border:1px solid #cbd8e8!important;border-radius:12px!important;margin:0 0 12px!important;padding:12px!important;background:#fff!important;box-shadow:0 3px 12px rgba(19,43,74,.08)!important;}
+          .dispatch-mobile-meta{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;column-gap:16px!important;row-gap:12px!important;padding:0 0 12px!important;margin:0 0 8px!important;border-bottom:1px solid #e6edf5!important;}
+          .dispatch-mobile-meta .meta-cell{min-width:0!important;display:flex!important;flex-direction:column!important;gap:4px!important;}
+          .dispatch-mobile-meta .meta-label{font-size:12px!important;font-weight:750!important;letter-spacing:.15px!important;color:#52657d!important;line-height:1.2!important;}
+          .dispatch-mobile-meta .meta-value{font-size:16px!important;font-weight:650!important;color:#172b43!important;line-height:1.3!important;overflow-wrap:anywhere!important;}
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"]{display:flex!important;flex-direction:row!important;flex-wrap:nowrap!important;gap:6px!important;align-items:center!important;width:100%!important;}
           div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="column"],
-          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]{
-            min-width:0!important;flex-grow:0!important;flex-shrink:0!important;
-          }
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]{min-width:0!important;flex-grow:0!important;flex-shrink:0!important;}
           div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="column"]:nth-child(-n+4),
-          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]:nth-child(-n+4){
-            flex:0 0 calc(50% - 4px)!important;width:calc(50% - 4px)!important;max-width:calc(50% - 4px)!important;
-          }
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]:nth-child(-n+4){display:none!important;}
           div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="column"]:nth-child(n+5),
-          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]:nth-child(n+5){
-            flex:0 0 calc(33.333% - 6px)!important;width:calc(33.333% - 6px)!important;max-width:calc(33.333% - 6px)!important;
-          }
-          div[class*="st-key-dispatch_piece_row_"] [data-testid="stMarkdownContainer"] p{
-            font-size:15px!important;line-height:1.45!important;overflow-wrap:anywhere!important;margin:0!important;
-          }
-          div[class*="st-key-dispatch_piece_row_"] [data-testid="stMarkdownContainer"] strong{
-            display:block!important;font-size:14px!important;font-weight:750!important;color:#173b5c!important;margin-bottom:3px!important;
-          }
-          div[class*="st-key-dispatch_piece_row_"] [data-testid="stCheckbox"]{
-            min-height:48px!important;display:flex!important;align-items:center!important;
-          }
-          div[class*="st-key-dispatch_piece_row_"] [data-testid="stCheckbox"] label{
-            min-height:44px!important;font-size:14px!important;align-items:center!important;font-weight:700!important;
-          }
-          /* Cancellation is a warning action: make its text red. */
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]:nth-child(n+5){flex:1 1 0!important;width:33.333%!important;max-width:33.333%!important;}
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="column"]:nth-child(6) [data-testid="stMarkdownContainer"],
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]:nth-child(6) [data-testid="stMarkdownContainer"]{text-align:center!important;}
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="column"]:nth-child(6) p,
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]:nth-child(6) p{font-size:14px!important;font-weight:700!important;white-space:nowrap!important;}
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stCheckbox"]{min-height:44px!important;display:flex!important;align-items:center!important;}
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stCheckbox"] label{min-height:42px!important;font-size:13px!important;font-weight:750!important;display:flex!important;align-items:center!important;gap:6px!important;white-space:nowrap!important;}
           div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="column"]:nth-child(7) [data-testid="stCheckbox"] label,
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="column"]:nth-child(7) [data-testid="stCheckbox"] label *,
           div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]:nth-child(7) [data-testid="stCheckbox"] label,
-          div[class*="st-key-dispatch_piece_row_"] [data-testid="stCheckbox"]:last-of-type label,
-          div[class*="st-key-dispatch_piece_row_"] [data-testid="stCheckbox"]:last-of-type label *{
-            color:#d62828!important;
-          }
-          div[class*="st-key-dispatch_piece_row_"] input{font-size:14px!important;min-height:40px!important;}
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]:nth-child(7) [data-testid="stCheckbox"] label *{color:#d62828!important;}
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="column"]:nth-child(5) [data-testid="stCheckbox"] label,
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]:nth-child(5) [data-testid="stCheckbox"] label{color:#173b5c!important;}
         }
         </style>""",unsafe_allow_html=True)
         st.markdown('<div class="dispatch-table-head"><div>Order No.</div><div>Order Date</div><div>SKU Code</div><div>Size</div><div>Dispatch</div><div>Order Qty</div><div>Cancel</div></div>',unsafe_allow_html=True)
@@ -1438,6 +1424,14 @@ def page_dispatch(view='dispatch'):
                 dispatch_checked=bool(st.session_state.get(dispatch_key,False))
                 cancel_checked=bool(st.session_state.get(cancel_key,False))
                 with st.container(key=f'dispatch_piece_row_{token}',border=False):
+                    order_date_text=pd.to_datetime(r["Order Date"]).strftime("%d-%m-%Y")
+                    st.markdown(
+                        f'<div class="dispatch-mobile-meta">'
+                        f'<div class="meta-cell"><span class="meta-label">Order No.</span><span class="meta-value">{r["Order No."]}</span></div>'
+                        f'<div class="meta-cell"><span class="meta-label">Order Date</span><span class="meta-value">{order_date_text}</span></div>'
+                        f'<div class="meta-cell"><span class="meta-label">SKU Code</span><span class="meta-value">{r["SKU Code"]}</span></div>'
+                        f'<div class="meta-cell"><span class="meta-label">Size</span><span class="meta-value">{r["Size"]}</span></div>'
+                        f'</div>',unsafe_allow_html=True)
                     cells=st.columns([1.0,1.05,1.0,.62,.75,.7,.65])
                     cells[0].markdown(f'**Order No.**  \n{r["Order No."]}')
                     cells[1].markdown(f'**Order Date**  \n{pd.to_datetime(r["Order Date"]).strftime("%d-%m-%Y")}')
