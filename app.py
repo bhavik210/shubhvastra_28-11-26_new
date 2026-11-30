@@ -1388,13 +1388,43 @@ def page_dispatch(view='dispatch'):
         @media(max-width:1100px){
           .dispatch-table-head{display:none!important;}
           div[class*="st-key-dispatch_piece_row_"]{border:1px solid #cbd8e8!important;border-radius:11px!important;margin:0 0 10px!important;padding:10px!important;background:#fff!important;box-shadow:0 2px 7px rgba(19,43,74,.06)!important;}
-          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"]{display:flex!important;flex-direction:row!important;flex-wrap:wrap!important;gap:8px!important;align-items:stretch!important;}
-          div[class*="st-key-dispatch_piece_row_"] [data-testid="column"]{min-width:0!important;width:auto!important;flex-grow:0!important;flex-shrink:0!important;}
-          div[class*="st-key-dispatch_piece_row_"] [data-testid="column"]:nth-child(-n+4){flex:0 0 calc(50% - 4px)!important;width:calc(50% - 4px)!important;max-width:calc(50% - 4px)!important;}
-          div[class*="st-key-dispatch_piece_row_"] [data-testid="column"]:nth-child(n+5){flex:0 0 calc(33.333% - 6px)!important;width:calc(33.333% - 6px)!important;max-width:calc(33.333% - 6px)!important;}
-          div[class*="st-key-dispatch_piece_row_"] [data-testid="stMarkdownContainer"] p{font-size:13px!important;line-height:1.35!important;overflow-wrap:anywhere!important;}
-          div[class*="st-key-dispatch_piece_row_"] [data-testid="stCheckbox"]{min-height:48px!important;display:flex!important;align-items:center!important;}
-          div[class*="st-key-dispatch_piece_row_"] [data-testid="stCheckbox"] label{min-height:44px!important;font-size:13px!important;align-items:center!important;}
+          /* Force Streamlit columns to stay in compact rows on phones.
+             Support both current and legacy Streamlit column test IDs. */
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"]{
+            display:flex!important;flex-direction:row!important;flex-wrap:wrap!important;
+            gap:8px!important;align-items:stretch!important;width:100%!important;
+          }
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="column"],
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]{
+            min-width:0!important;flex-grow:0!important;flex-shrink:0!important;
+          }
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="column"]:nth-child(-n+4),
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]:nth-child(-n+4){
+            flex:0 0 calc(50% - 4px)!important;width:calc(50% - 4px)!important;max-width:calc(50% - 4px)!important;
+          }
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="column"]:nth-child(n+5),
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]:nth-child(n+5){
+            flex:0 0 calc(33.333% - 6px)!important;width:calc(33.333% - 6px)!important;max-width:calc(33.333% - 6px)!important;
+          }
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stMarkdownContainer"] p{
+            font-size:15px!important;line-height:1.45!important;overflow-wrap:anywhere!important;margin:0!important;
+          }
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stMarkdownContainer"] strong{
+            display:block!important;font-size:14px!important;font-weight:750!important;color:#173b5c!important;margin-bottom:3px!important;
+          }
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stCheckbox"]{
+            min-height:48px!important;display:flex!important;align-items:center!important;
+          }
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stCheckbox"] label{
+            min-height:44px!important;font-size:14px!important;align-items:center!important;font-weight:700!important;
+          }
+          /* Cancellation is a warning action: make its text red. */
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="column"]:nth-child(7) [data-testid="stCheckbox"] label,
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]:nth-child(7) [data-testid="stCheckbox"] label,
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stCheckbox"]:last-of-type label,
+          div[class*="st-key-dispatch_piece_row_"] [data-testid="stCheckbox"]:last-of-type label *{
+            color:#d62828!important;
+          }
           div[class*="st-key-dispatch_piece_row_"] input{font-size:14px!important;min-height:40px!important;}
         }
         </style>""",unsafe_allow_html=True)
