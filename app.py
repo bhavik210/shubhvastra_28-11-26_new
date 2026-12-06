@@ -523,6 +523,47 @@ def page_agent_portal(view="dashboard"):
     else: st.dataframe(df, use_container_width=True, hide_index=True)
     st.download_button("Download PDF", pending_report_pdf_bytes(title, df), file_name=filename, mime="application/pdf", key=f"agent_portal_{view}_pdf", use_container_width=True)
 
+def _dashboard_performance_data():
+    """One normalized row per ordered size; cancellations are excluded from pending."""
+    data=q("""SELECT o.order_date AS order_date,
+        s.ordered_qty AS ordered_qty, i.piece_rate AS rate, COALESCE(i.discount,0) AS discount,
+        COALESCE((SELECT SUM(d.qty) FROM order_dispatches d WHERE d.order_size_id=s.id),0) AS dispatched_qty,
+        COALESCE((SELECT SUM(c.qty) FROM order_size_cancellations c WHERE c.order_size_id=s.id),0) AS cancelled_qty
+        FROM orders o JOIN order_items i ON i.order_id=o.id
+        JOIN order_item_sizes s ON s.order_item_id=i.id
+        WHERE o.cancelled=0""")
+    cols=['order_date','ordered_qty','rate','discount','dispatched_qty','cancelled_qty','pending_qty','ordered_amount','dispatched_amount','pending_amount']
+    if data.empty:
+        return pd.DataFrame(columns=cols)
+    data['order_date']=pd.to_datetime(data['order_date'],errors='coerce')
+    for c in ['ordered_qty','rate','discount','dispatched_qty','cancelled_qty']:
+        data[c]=pd.to_numeric(data[c],errors='coerce').fillna(0)
+    data['pending_qty']=(data['ordered_qty']-data['dispatched_qty']-data['cancelled_qty']).clip(lower=0)
+    factor=(1-data['discount']/100).clip(lower=0)
+    data['ordered_amount']=(data['ordered_qty']*data['rate']*factor).round(2)
+    data['dispatched_amount']=(data['dispatched_qty']*data['rate']*factor).round(2)
+    data['pending_amount']=(data['pending_qty']*data['rate']*factor).round(2)
+    return data.dropna(subset=['order_date'])
+
+
+def _dashboard_period_summary(data, period):
+    if data.empty:
+        return pd.DataFrame()
+    work=data.copy()
+    if period=='month':
+        work['Period']=work['order_date'].dt.to_period('M').dt.to_timestamp()
+        label_format='%b %Y'
+    else:
+        work['Period']=work['order_date'].dt.year.astype(str)
+        label_format=None
+    result=work.groupby('Period',sort=True).agg(
+        **{'Total Order Qty':('ordered_qty','sum'),'Total Order Amount':('ordered_amount','sum'),
+           'Dispatched Qty':('dispatched_qty','sum'),'Dispatched Amount':('dispatched_amount','sum'),
+           'Pending Qty':('pending_qty','sum'),'Pending Amount':('pending_amount','sum')}).reset_index()
+    if period=='month': result['Period']=pd.to_datetime(result['Period']).dt.strftime(label_format)
+    return result
+
+
 def page_dashboard():
     st.title("Dashboard")
     stats = [
@@ -535,56 +576,45 @@ def page_dashboard():
     for col,(label,sql) in zip(cols,stats):
         val=one(sql)["n"]
         with col: st.markdown(f"<div class='metric-card'><div class='metric-label'>{label}</div><div class='metric-value'>{val}</div></div>",unsafe_allow_html=True)
-    st.subheader("All Parties")
-    search = st.text_input(
-        "🔎 Search Party",
-        placeholder="Party name, phone, city, GST, agent, transport અથવા reference લખો...",
-        key="dashboard_party_search",
-    )
-    party_df = q("""
-        SELECT
-            p.party_name AS "Party Name",
-            p.phone_number AS "Phone Number",
-            p.city AS "City",
-            p.gst_number AS "GST Number",
-            COALESCE(a.agent_name, '') AS "Agent Name",
-            p.transport_details AS \"Transport Name\",
-            p.transport_gst_number AS \"Transport ID\",
-            p.reference AS "Reference",
-            p.address AS "Address"
-        FROM parties p
-        LEFT JOIN agents a ON a.id = p.agent_id
-        ORDER BY p.party_name COLLATE NOCASE
-    """)
-    if search.strip() and not party_df.empty:
-        needle = search.strip().casefold()
-        mask = party_df.fillna("").astype(str).apply(
-            lambda col: col.str.casefold().str.contains(needle, regex=False)
-        ).any(axis=1)
-        party_df = party_df.loc[mask].reset_index(drop=True)
-    st.caption(f"કુલ {len(party_df)} પાર્ટી મળ્યા.")
-    if str(current_user().get("role", "staff")).lower() == "staff":
-        party_df = party_df[[c for c in ["Party Name", "City"] if c in party_df.columns]]
-    st.dataframe(
-        party_df.fillna(""),
-        use_container_width=True,
-        hide_index=True,
-        height=560,
-        key="dashboard_all_parties_readonly",
-        column_config={
-            "Party Name": st.column_config.TextColumn("Party Name", width="large"),
-            "Phone Number": st.column_config.TextColumn("Phone Number", width="medium"),
-            "City": st.column_config.TextColumn("City", width="medium"),
-            "GST Number": st.column_config.TextColumn("GST Number", width="medium"),
-            "Agent Name": st.column_config.TextColumn("Agent Name", width="medium"),
-            "Transport Name": st.column_config.TextColumn("Transport Name", width="medium"),
-            "Transport ID": st.column_config.TextColumn("Transport ID", width="medium"),
-            "Reference": st.column_config.TextColumn("Reference", width="small"),
-            "Address": st.column_config.TextColumn("Address", width="large"),
-        },
-    )
-    if not party_df.empty and str(current_user().get("role", "staff")).lower() != "staff":
-        df_download(party_df, "shubhvastra_all_parties.csv", "Download Party List CSV")
+
+    perf=_dashboard_performance_data()
+    st.divider()
+    st.header('Month Wise Growth Report')
+    if perf.empty:
+        st.info('હજુ Order data ઉપલબ્ધ નથી. Order save થયા પછી અહીં Month Wise અને Year Wise Graph દેખાશે.')
+        return
+    available_years=sorted(perf['order_date'].dt.year.dropna().astype(int).unique().tolist(),reverse=True)
+    f1,f2=st.columns(2)
+    selected_year=f1.selectbox('Select Year for Month Wise Report',available_years,key='dashboard_month_year')
+    month_options=['All Months']+list(range(1,13))
+    selected_month=f2.selectbox('Select Month',month_options,format_func=lambda x:'All Months' if x=='All Months' else date(2000,int(x),1).strftime('%B'),key='dashboard_month_filter')
+    month_data=perf[perf['order_date'].dt.year==int(selected_year)].copy()
+    if selected_month!='All Months': month_data=month_data[month_data['order_date'].dt.month==int(selected_month)]
+    monthly=_dashboard_period_summary(month_data,'month')
+    if monthly.empty:
+        st.info('આ Month / Year માટે કોઈ Order records નથી.')
+    else:
+        st.subheader('Month Wise Quantity Graph')
+        st.line_chart(monthly.set_index('Period')[['Total Order Qty','Dispatched Qty','Pending Qty']],use_container_width=True)
+        st.subheader('Month Wise Amount Graph')
+        st.line_chart(monthly.set_index('Period')[['Total Order Amount','Dispatched Amount','Pending Amount']],use_container_width=True)
+        st.dataframe(monthly,use_container_width=True,hide_index=True,column_config={c:st.column_config.Column(c,alignment='center') for c in monthly.columns})
+
+    st.divider()
+    st.header('Year Wise Growth Report')
+    year_options=['All Years']+available_years
+    selected_year_filter=st.selectbox('Year Wise Report Filter',year_options,format_func=lambda x:'All Years' if x=='All Years' else str(x),key='dashboard_year_filter')
+    year_data=perf.copy()
+    if selected_year_filter!='All Years': year_data=year_data[year_data['order_date'].dt.year==int(selected_year_filter)]
+    yearly=_dashboard_period_summary(year_data,'year')
+    if yearly.empty:
+        st.info('પસંદ કરેલા Year માટે કોઈ Order records નથી.')
+    else:
+        st.subheader('Year Wise Quantity Graph')
+        st.bar_chart(yearly.set_index('Period')[['Total Order Qty','Dispatched Qty','Pending Qty']],use_container_width=True)
+        st.subheader('Year Wise Amount Graph')
+        st.bar_chart(yearly.set_index('Period')[['Total Order Amount','Dispatched Amount','Pending Amount']],use_container_width=True)
+        st.dataframe(yearly,use_container_width=True,hide_index=True,column_config={c:st.column_config.Column(c,alignment='center') for c in yearly.columns})
 
 
 def page_agents():
@@ -1269,9 +1299,11 @@ def party_pending_pdf_bytes(party, report, order_meta):
         value="—" if v is None or str(v).strip()=="" else str(v)
         return value.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")
     party_rows=[
-        [Paragraph(f"<b>Party Name:</b> {safe(party.get('party_name'))}",label_style),Paragraph(f"<b>City:</b> {safe(party.get('city'))}",label_style),Paragraph(f"<b>State:</b> {safe(party.get('state'))}",label_style)],
-        [Paragraph(f"<b>Transport ID:</b> {safe(party.get('transport_gst_number'))}",label_style),Paragraph(f"<b>Transport Name:</b> {safe(party.get('transport_details'))}",label_style),Paragraph(f"<b>Party GST Number:</b> {safe(party.get('gst_number'))}",label_style)],
-        [Paragraph(f"<b>Packaging Details:</b> {safe(order_meta.get('packaging'))}",label_style),Paragraph(f"<b>GST:</b> {safe(order_meta.get('gst'))}",label_style),Paragraph(f"<b>Pending Order No.:</b> {safe(order_meta.get('order_numbers'))}",label_style)],
+        [Paragraph(f"<b>Party Name:</b> {safe(party.get('party_name'))}",label_style),Paragraph(f"<b>Phone Number:</b> {safe(party.get('phone_number'))}",label_style),Paragraph(f"<b>Address:</b> {safe(party.get('address'))}",label_style)],
+        [Paragraph(f"<b>City:</b> {safe(party.get('city'))}",label_style),Paragraph(f"<b>State:</b> {safe(party.get('state'))}",label_style),Paragraph(f"<b>Party GST Number:</b> {safe(party.get('gst_number'))}",label_style)],
+        [Paragraph(f"<b>Transport ID:</b> {safe(party.get('transport_gst_number'))}",label_style),Paragraph(f"<b>Transport Name:</b> {safe(party.get('transport_details'))}",label_style),Paragraph(f"<b>Agent Name:</b> {safe(party.get('agent_name'))}",label_style)],
+        [Paragraph(f"<b>Reference:</b> {safe(party.get('reference'))}",label_style),Paragraph(f"<b>Packaging Details:</b> {safe(order_meta.get('packaging'))}",label_style),Paragraph(f"<b>GST:</b> {safe(order_meta.get('gst'))}",label_style)],
+        [Paragraph(f"<b>Pending Order No.:</b> {safe(order_meta.get('order_numbers'))}",label_style),'',''],
     ]
     info=Table(party_rows,colWidths=[(landscape(A4)[0]-20*mm)/3]*3)
     info.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,-1),colors.HexColor("#F2F6FA")),("BOX",(0,0),(-1,-1),.6,colors.HexColor("#B7C6D6")),("INNERGRID",(0,0),(-1,-1),.35,colors.HexColor("#D4DEE8")),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("LEFTPADDING",(0,0),(-1,-1),7),("RIGHTPADDING",(0,0),(-1,-1),7),("TOPPADDING",(0,0),(-1,-1),7),("BOTTOMPADDING",(0,0),(-1,-1),7)]))
@@ -1292,6 +1324,49 @@ def party_pending_pdf_bytes(party, report, order_meta):
     doc.build(story)
     return buff.getvalue()
 
+
+
+def professional_report_pdf_bytes(title, info_pairs, report, total_items=None):
+    """Consistent A4 landscape report with a business information header and totals footer."""
+    buff=io.BytesIO()
+    doc=SimpleDocTemplate(buff,pagesize=landscape(A4),rightMargin=10*mm,leftMargin=10*mm,topMargin=9*mm,bottomMargin=9*mm)
+    styles=getSampleStyleSheet()
+    heading=ParagraphStyle('ProfessionalReportHeading',parent=styles['Title'],alignment=TA_CENTER,fontSize=15,leading=18,textColor=colors.HexColor('#173b5c'))
+    small=ParagraphStyle('ProfessionalReportInfo',parent=styles['BodyText'],fontSize=8,leading=11)
+    story=[Paragraph(title,heading),Spacer(1,4*mm)]
+    if info_pairs:
+        info_data=[]
+        for i in range(0,len(info_pairs),3):
+            row=[]
+            for label,value in info_pairs[i:i+3]:
+                val='—' if value is None or str(value).strip()=='' else str(value)
+                val=val.replace('&','&amp;').replace('<','&lt;').replace('>','&gt;')
+                row.append(Paragraph(f'<b>{label}:</b> {val}',small))
+            while len(row)<3: row.append('')
+            info_data.append(row)
+        info=Table(info_data,colWidths=[(landscape(A4)[0]-20*mm)/3]*3)
+        info.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,-1),colors.HexColor('#F2F6FA')),('BOX',(0,0),(-1,-1),.6,colors.HexColor('#B7C6D6')),('INNERGRID',(0,0),(-1,-1),.35,colors.HexColor('#D4DEE8')),('VALIGN',(0,0),(-1,-1),'MIDDLE'),('LEFTPADDING',(0,0),(-1,-1),7),('RIGHTPADDING',(0,0),(-1,-1),7),('TOPPADDING',(0,0),(-1,-1),7),('BOTTOMPADDING',(0,0),(-1,-1),7)]))
+        story.extend([info,Spacer(1,5*mm)])
+    if report is None or report.empty:
+        story.append(Paragraph('No records found.',styles['BodyText']))
+    else:
+        view=report.copy().fillna('')
+        headers=list(map(str,view.columns)); data=[[Paragraph(f'<b>{h}</b>',small) for h in headers]]
+        for _,row in view.iterrows():
+            data.append([Paragraph(str(v).replace('&','&amp;').replace('<','&lt;').replace('>','&gt;'),small) for v in row.tolist()])
+        available=landscape(A4)[0]-20*mm
+        widths=[available/len(headers)]*len(headers)
+        tbl=Table(data,repeatRows=1,colWidths=widths)
+        tbl.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#E8EEF5')),('TEXTCOLOR',(0,0),(-1,0),colors.HexColor('#173b5c')),('GRID',(0,0),(-1,-1),.35,colors.HexColor('#B7C3D0')),('VALIGN',(0,0),(-1,-1),'MIDDLE'),('ALIGN',(0,0),(-1,-1),'CENTER'),('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.white,colors.HexColor('#F5F7FA')]),('FONTSIZE',(0,0),(-1,-1),7),('LEFTPADDING',(0,0),(-1,-1),4),('RIGHTPADDING',(0,0),(-1,-1),4),('TOPPADDING',(0,0),(-1,-1),4),('BOTTOMPADDING',(0,0),(-1,-1),4)]))
+        story.append(tbl)
+    if total_items:
+        story.append(Spacer(1,5*mm))
+        total_data=[[Paragraph(f'<b>{k}:</b> {v}',small) for k,v in total_items]]
+        totals=Table(total_data,colWidths=[(landscape(A4)[0]-20*mm)/len(total_items)]*len(total_items))
+        totals.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,-1),colors.HexColor('#EAF1F8')),('BOX',(0,0),(-1,-1),.6,colors.HexColor('#B7C6D6')),('VALIGN',(0,0),(-1,-1),'MIDDLE'),('LEFTPADDING',(0,0),(-1,-1),8),('TOPPADDING',(0,0),(-1,-1),8),('BOTTOMPADDING',(0,0),(-1,-1),8)]))
+        story.append(totals)
+    doc.build(story)
+    return buff.getvalue()
 
 def _pending_raw():
     df=q("""SELECT p.party_name AS "Party Name",COALESCE(a.agent_name,'—') AS "Agent Name",
@@ -1541,10 +1616,18 @@ def page_dispatch(view='dispatch'):
         st.caption(f'Total pending pieces: {int(shown["Qty"].sum())} · Amount: ₹{shown["Amount"].sum():,.2f}')
         if view in ("party","agent"):
             dl_report=st.columns(2)
-            dl_report[0].download_button("Download PDF",pending_report_pdf_bytes(labels[view],shown),
-                file_name=filename,mime="application/pdf",key=f"{view}_pending_report_pdf",use_container_width=True)
-            dl_report[1].download_button("Download CSV Excel Sheet",shown.to_csv(index=False).encode("utf-8-sig"),
-                file_name=filename.replace(".pdf",".csv"),mime="text/csv",key=f"{view}_pending_report_csv",use_container_width=True)
+            if view=='agent':
+                agent_pdf=professional_report_pdf_bytes(
+                    f"AGENT WISE PENDING REPORT - {chosen_agent}",
+                    [('Agent Name',chosen_agent),('Selected Party',chosen_party if chosen_party!=f'All {chosen_agent} Parties' else 'All Parties'),('Report Date',date.today().strftime('%d-%m-%Y'))],
+                    shown,
+                    [('Total Pending Qty',f"{int(shown['Qty'].sum())} Pcs"),('Total Pending Amount',f"₹{float(shown['Amount'].sum()):,.2f}")])
+                dl_report[0].download_button("Download PDF",agent_pdf,file_name=f"{chosen_agent}_pending_report.pdf",mime="application/pdf",key="agent_pending_report_pdf_single",use_container_width=True)
+                agent_csv=shown.copy(); agent_csv.insert(0,'Agent Name',chosen_agent)
+                dl_report[1].download_button("Download CSV Excel Sheet",agent_csv.to_csv(index=False).encode("utf-8-sig"),file_name=filename.replace(".pdf",".csv"),mime="text/csv",key=f"{view}_pending_report_csv",use_container_width=True)
+            elif chosen=='All Parties':
+                dl_report[0].download_button("Download PDF",pending_report_pdf_bytes(labels[view],shown),file_name=filename,mime="application/pdf",key=f"{view}_pending_report_pdf",use_container_width=True)
+                dl_report[1].download_button("Download CSV Excel Sheet",shown.to_csv(index=False).encode("utf-8-sig"),file_name=filename.replace(".pdf",".csv"),mime="text/csv",key=f"{view}_pending_report_csv",use_container_width=True)
         if view=='sku':
             sku_csv=shown.to_csv(index=False).encode('utf-8-sig')
             sku_pdf=pending_report_pdf_bytes('SKU Wise Pending Report',shown)
@@ -1562,7 +1645,7 @@ def page_dispatch(view='dispatch'):
             dl[0].download_button('Download Size Total CSV',size_csv,file_name='shubhvastra_sku_pending_size_total.csv',mime='text/csv',key='sku_size_total_csv',use_container_width=True)
             dl[1].download_button('Download Size Total PDF',size_pdf,file_name='shubhvastra_sku_pending_size_total.pdf',mime='application/pdf',key='sku_size_total_pdf',use_container_width=True)
         if view=='party' and chosen!='All Parties':
-            party_row=one("SELECT id,party_name,city,state,gst_number,transport_details,transport_gst_number FROM parties WHERE party_name=:name ORDER BY id LIMIT 1",{"name":chosen})
+            party_row=one("SELECT p.id,p.party_name,p.phone_number,p.address,p.city,p.state,p.gst_number,p.reference,p.transport_details,p.transport_gst_number,COALESCE(a.agent_name,'') AS agent_name FROM parties p LEFT JOIN agents a ON a.id=p.agent_id WHERE p.party_name=:name ORDER BY p.id LIMIT 1",{"name":chosen})
             if party_row:
                 meta_rows=q("""SELECT DISTINCT o.order_no,o.packaging,o.gst_type FROM orders o JOIN order_items i ON i.order_id=o.id JOIN order_item_sizes s ON s.order_item_id=i.id WHERE o.party_id=:pid AND o.cancelled=0 AND s.cancelled=0 AND s.ordered_qty>COALESCE((SELECT SUM(d.qty) FROM order_dispatches d WHERE d.order_size_id=s.id),0)+COALESCE((SELECT SUM(c.qty) FROM order_size_cancellations c WHERE c.order_size_id=s.id),0) ORDER BY o.order_no DESC""",{"pid":int(party_row['id'])})
                 order_numbers=', '.join(str(int(x)) for x in meta_rows['order_no'].tolist()) if not meta_rows.empty else ''
@@ -1580,7 +1663,22 @@ def page_dispatch(view='dispatch'):
                 safe_party=''.join(ch if ch.isalnum() or ch in ('-','_') else '_' for ch in str(chosen)).strip('_') or 'Party'
                 safe_orders='_'.join(str(int(x)) for x in meta_rows['order_no'].tolist()) or 'Order'
                 party_filename=f"{safe_orders}_pending_order_{safe_party}.pdf"
-                st.download_button('Download PDF',party_pdf,file_name=party_filename,mime='application/pdf',key='party_pending_pdf_custom',use_container_width=True)
+                dl_report[0].download_button('Download PDF',party_pdf,file_name=party_filename,mime='application/pdf',key='party_pending_pdf_custom',use_container_width=True)
+                party_csv=shown.copy()
+                party_csv.insert(0,'Party Name',party_row.get('party_name',''))
+                party_csv.insert(1,'Phone Number',party_row.get('phone_number',''))
+                party_csv.insert(2,'Address',party_row.get('address',''))
+                party_csv.insert(3,'City',party_row.get('city',''))
+                party_csv.insert(4,'State',party_row.get('state',''))
+                party_csv.insert(5,'Party GST Number',party_row.get('gst_number',''))
+                party_csv.insert(6,'Reference',party_row.get('reference',''))
+                agent_row=one("SELECT a.agent_name FROM parties p LEFT JOIN agents a ON a.id=p.agent_id WHERE p.id=:id",{'id':int(party_row['id'])}) or {}
+                party_csv.insert(7,'Agent Name',agent_row.get('agent_name',''))
+                party_csv['Transport Name']=party_row.get('transport_details','')
+                party_csv['Transport ID']=party_row.get('transport_gst_number','')
+                party_csv['Total Pending Qty']=int(shown['Qty'].sum())
+                party_csv['Total Pending Amount']=round(float(shown['Amount'].sum()),2)
+                dl_report[1].download_button('Download CSV Excel Sheet',party_csv.to_csv(index=False).encode('utf-8-sig'),file_name=party_filename.replace('.pdf','.csv'),mime='text/csv',key='party_pending_report_csv_custom',use_container_width=True)
             else:
                 st.download_button('Download PDF',pending_report_pdf_bytes(labels[view],shown),file_name=filename,mime='application/pdf',key=f'{view}_pending_pdf',use_container_width=True)
         else:
@@ -1615,9 +1713,9 @@ def page_dispatched_details(view='party'):
     """Show saved dispatch transactions by party or agent, with PDF export."""
     title = 'Party Wise Dispatched History' if view == 'party' else 'Agent Wise Dispatched History'
     st.title(title)
-    base = q("""SELECT p.party_name AS "Party Name",COALESCE(a.agent_name,'—') AS "Agent Name",
+    base = q("""SELECT p.party_name AS "Party Name",p.phone_number AS "Phone Number",p.address AS "Address",p.city AS "City",p.state AS "State",p.gst_number AS "Party GST Number",p.reference AS "Reference",p.transport_details AS "Transport Name",p.transport_gst_number AS "Transport ID",COALESCE(a.agent_name,'—') AS "Agent Name",
         o.order_no AS "Order No.",o.order_date AS "Order Date",d.dispatch_date AS "Dispatch Date",
-        i.particulars AS "SKU Code",d.dispatched_size AS "Size",d.qty AS "Dispatched Qty",
+        i.particulars AS "SKU Code",d.dispatched_size AS "Size",d.qty AS "Dispatched Qty",i.piece_rate AS Rate,COALESCE(i.discount,0) AS Discount,
         d.invoice_number AS "Invoice No.",d.details AS "Dispatch Details"
         FROM order_dispatches d
         JOIN order_item_sizes s ON s.id=d.order_size_id
@@ -1657,14 +1755,26 @@ def page_dispatched_details(view='party'):
         'Dispatch Details':lambda x:' | '.join(dict.fromkeys(str(v) for v in x if str(v)))
     }).reset_index()
     report=report.merge(extra,on=group_cols,how='left')
-    display_cols=group_cols+['Dispatch Date','Invoice No.','Dispatch Details','M','L','XL','XXL']+(['Other Sizes'] if 'Other Sizes' in report.columns else [])
+    amount_by_group=shown.copy()
+    amount_by_group['Dispatched Amount']=pd.to_numeric(amount_by_group['Dispatched Qty'],errors='coerce').fillna(0)*pd.to_numeric(amount_by_group['Rate'],errors='coerce').fillna(0)*(1-pd.to_numeric(amount_by_group['Discount'],errors='coerce').fillna(0)/100)
+    amount_summary=amount_by_group.groupby(group_cols,dropna=False,sort=False)['Dispatched Amount'].sum().reset_index()
+    report=report.merge(amount_summary,on=group_cols,how='left')
+    report['Dispatched Amount']=pd.to_numeric(report['Dispatched Amount'],errors='coerce').fillna(0).round(2).map(lambda v:f"₹{v:,.2f}")
+    display_cols=group_cols+['Dispatch Date','Invoice No.','Dispatch Details','M','L','XL','XXL','Dispatched Amount']+(['Other Sizes'] if 'Other Sizes' in report.columns else [])
     report=report.reindex(columns=display_cols)
     st.dataframe(report, use_container_width=True, hide_index=True)
-    st.caption(f"Dispatched pieces: {int(pd.to_numeric(shown['Dispatched Qty'], errors='coerce').fillna(0).sum())}")
+    total_dispatched_qty=int(pd.to_numeric(shown['Dispatched Qty'],errors='coerce').fillna(0).sum())
+    total_dispatched_amount=float(amount_by_group['Dispatched Amount'].sum()) if not amount_by_group.empty else 0.0
+    st.caption(f"Total Dispatched Qty: {total_dispatched_qty} Pcs · Total Dispatched Amount: ₹{total_dispatched_amount:,.2f}")
     if shown.empty:
         st.info('પસંદ કરેલા filter માટે dispatched history મળી નથી.')
-    st.download_button('Download PDF', pending_report_pdf_bytes(title, report), file_name=filename,
-                       mime='application/pdf', key=f'{view}_dispatched_history_pdf', use_container_width=True)
+    if view=='party' and not shown.empty:
+        pr=one("SELECT party_name,phone_number,address,city,state,gst_number,reference,transport_details,transport_gst_number FROM parties WHERE party_name=:name ORDER BY id LIMIT 1",{'name':chosen}) or {}
+        info=[('Party Name',pr.get('party_name')),('Phone Number',pr.get('phone_number')),('Address',pr.get('address')),('City',pr.get('city')),('State',pr.get('state')),('Party GST Number',pr.get('gst_number')),('Reference',pr.get('reference')),('Transport Name',pr.get('transport_details')),('Transport ID',pr.get('transport_gst_number'))]
+        pdf=professional_report_pdf_bytes(f"PARTY WISE DISPATCHED HISTORY - {chosen}",info,report,[('Total Dispatched Qty',f'{total_dispatched_qty} Pcs'),('Total Dispatched Amount',f'₹{total_dispatched_amount:,.2f}')])
+    else:
+        pdf=pending_report_pdf_bytes(title,report)
+    st.download_button('Download PDF',pdf,file_name=filename,mime='application/pdf',key=f'{view}_dispatched_history_pdf',use_container_width=True)
 
 
 def page_cancelled_orders():
@@ -2010,54 +2120,6 @@ def make_full_backup():
 
 
 # ------------------------------------------------------------------
-# GOOGLE DRIVE BACKUP UPLOAD
-# ------------------------------------------------------------------
-def _google_drive_credentials():
-    """Build Google OAuth credentials from Streamlit secrets (never store tokens in source)."""
-    try:
-        cfg = st.secrets.get("gdrive", {})
-        client_id = str(cfg.get("client_id", "")).strip()
-        client_secret = str(cfg.get("client_secret", "")).strip()
-        refresh_token = str(cfg.get("refresh_token", "")).strip()
-        token_uri = str(cfg.get("token_uri", "https://oauth2.googleapis.com/token")).strip()
-    except Exception:
-        cfg = {}
-        client_id = client_secret = refresh_token = ""
-        token_uri = "https://oauth2.googleapis.com/token"
-    if not (client_id and client_secret and refresh_token):
-        raise RuntimeError(
-            "Google Drive connection configure નથી. README_GUJARATI.txt મુજબ Streamlit Secrets માં "
-            "gdrive.client_id, gdrive.client_secret અને gdrive.refresh_token ઉમેરો."
-        )
-    from google.oauth2.credentials import Credentials
-    from google.auth.transport.requests import Request
-    credentials = Credentials(
-        token=None, refresh_token=refresh_token, token_uri=token_uri,
-        client_id=client_id, client_secret=client_secret,
-        scopes=["https://www.googleapis.com/auth/drive.file"],
-    )
-    credentials.refresh(Request())
-    return credentials
-
-
-def upload_full_backup_to_google_drive(backup_bytes, filename):
-    """Upload the exact full-backup ZIP generated by make_full_backup() to user's Drive."""
-    from googleapiclient.discovery import build
-    from googleapiclient.http import MediaIoBaseUpload
-    credentials = _google_drive_credentials()
-    drive = build("drive", "v3", credentials=credentials, cache_discovery=False)
-    media = MediaIoBaseUpload(io.BytesIO(backup_bytes), mimetype="application/zip", resumable=True)
-    result = drive.files().create(
-        body={"name": filename, "mimeType": "application/zip"},
-        media_body=media, fields="id,name,webViewLink,size,createdTime",
-    ).execute()
-    if not result.get("id"):
-        raise RuntimeError("Google Drive એ upload confirmation/file ID આપ્યો નથી.")
-    result.setdefault("webViewLink", f"https://drive.google.com/file/d/{result['id']}/view")
-    return result
-
-
-# ------------------------------------------------------------------
 # SAFE DATABASE RESTORE (SQLite backup -> SQLite or PostgreSQL)
 # ------------------------------------------------------------------
 def restore_full_backup(uploaded_bytes, uploaded_name):
@@ -2232,18 +2294,6 @@ def page_backup_restore():
         st.download_button("⬇️ Download Export Parties CSV", party_csv_bytes,
                            file_name=f"export_parties_{date.today().isoformat()}.csv",
                            mime="text/csv", use_container_width=False)
-        st.divider()
-        st.subheader("Google Drive Backup")
-        st.write("એક જ બટન દબાવતા હાલના તમામ app data સાથે Full Backup ZIP તમારા Google Drive માં upload થશે.")
-        if st.button("☁️ Upload Full Backup to Google Drive", type="primary", key="upload_full_backup_google_drive", use_container_width=False):
-            try:
-                with st.spinner("Full Backup બનાવીને Google Drive પર upload થઈ રહ્યો છે..."):
-                    drive_filename = f"shubhvastra_backup_{date.today().isoformat()}_{datetime.now().strftime('%H%M%S')}.zip"
-                    uploaded_file = upload_full_backup_to_google_drive(backup_bytes, drive_filename)
-                st.success(f"Google Drive પર Full Backup Successfully Upload થયો: {uploaded_file.get('name', drive_filename)}")
-                st.markdown(f"[Google Drive માં Backup ખોલો]({uploaded_file['webViewLink']})")
-            except Exception as drive_error:
-                st.error(f"Google Drive પર Backup Upload નિષ્ફળ ગયું: {drive_error}")
     except Exception as e:
         st.error(f"Backup બનાવવામાં સમસ્યા: {e}")
     st.divider()
