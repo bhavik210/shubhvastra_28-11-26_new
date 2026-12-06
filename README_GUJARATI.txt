@@ -1,11 +1,22 @@
-SHUBHVASTRA DASHBOARD + PENDING / DISPATCHED REPORTS UPDATE
+SHUBHVASTRA DASHBOARD - PROFESSIONAL 2D COLUMN GRAPH UPDATE
 
-1. Dashboard keeps Total Parties, Total Agents, Total SKU, Total Orders and Pending Orders cards; removes the All Parties table.
-2. Adds separate Month Wise and Year Wise growth reports. Month Wise has Year and Month filters. Separate Quantity and Amount graphs show Total Order, Dispatched and Pending measures. Year Wise has a year filter and the same six measures.
-3. Party Wise Pending Report selected-party PDF has one PDF button and includes Party Name, Phone, Address, City, State, GST, Reference, Agent, Transport Name/ID, pending items and totals. CSV includes party details and total pending qty/amount.
-4. Agent Wise Pending Report has one PDF button with Agent Name in the PDF heading and pending qty/amount totals. CSV includes Agent Name.
-5. Party Wise Dispatched History PDF includes party details, dispatched item rows and Total Dispatched Qty / Amount. Amount uses dispatched qty, piece rate and discount.
+Changes:
+- Month Wise Quantity and Amount charts now use grouped 2D vertical column charts.
+- Year Wise Quantity and Amount charts now use grouped 2D vertical column charts.
+- Each chart has a clear X-axis title (Month / Year) and Y-axis title (Quantity (Pcs) / Amount (₹)).
+- Added consistent series legend for Total Order, Dispatched and Pending.
+- Added hover tooltips, readable labels, gridlines and a professional restrained color palette.
+- Existing dashboard filters, summary cards, data calculations, tables and other app pages remain unchanged.
 
-Deploy by replacing app.py in GitHub. Keep requirements.txt, logos, Secrets, DATABASE_URL and the live database unchanged. No database restore is needed.
+Dependency:
+- Added altair>=5.0,<6.0 to requirements.txt for explicit chart dependency.
 
-Validation: Python compile passed; dashboard aggregation SQL tested on a matching sample SQLite schema. Live Streamlit/PDF visual testing remains pending after deployment.
+Deployment:
+1. Keep a backup of the current app.py.
+2. Extract this ZIP and replace app.py and requirements.txt in GitHub.
+3. Keep database, logos, Streamlit secrets and other configuration unchanged.
+4. Commit and allow Streamlit Cloud to install the Altair dependency and reboot.
+
+Validation:
+- Python syntax validation passed.
+- Live Streamlit visual testing must be completed after deployment.

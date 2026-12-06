@@ -564,6 +564,76 @@ def _dashboard_period_summary(data, period):
     return result
 
 
+def _dashboard_column_chart(summary, period_label, value_columns, chart_title, y_axis_title, currency=False):
+    """Render grouped 2D vertical columns with explicit, business-friendly axis titles."""
+    import altair as alt
+
+    chart_data=summary[['Period']+value_columns].melt(
+        id_vars=['Period'], var_name='Series', value_name='Value'
+    )
+    chart_data['Value']=pd.to_numeric(chart_data['Value'],errors='coerce').fillna(0)
+    value_format=',.0f' if not currency else ',.0f'
+    y_axis=alt.Axis(
+        title=y_axis_title,
+        format=value_format,
+        labelFontSize=12,
+        titleFontSize=13,
+        titleFontWeight='bold',
+        grid=True,
+        gridOpacity=0.18,
+        tickMinStep=1
+    )
+    x_axis=alt.Axis(
+        title=period_label,
+        labelAngle=0,
+        labelFontSize=12,
+        titleFontSize=13,
+        titleFontWeight='bold',
+        labelLimit=120
+    )
+    chart=alt.Chart(chart_data).mark_bar(
+        cornerRadiusTopLeft=4,
+        cornerRadiusTopRight=4,
+        size=28
+    ).encode(
+        x=alt.X('Period:N', title=period_label, axis=x_axis,
+                sort=summary['Period'].astype(str).tolist()),
+        xOffset=alt.XOffset('Series:N', sort=value_columns),
+        y=alt.Y('Value:Q', title=y_axis_title, axis=y_axis, stack=None, scale=alt.Scale(zero=True)),
+        color=alt.Color(
+            'Series:N',
+            title='Performance',
+            sort=value_columns,
+            scale=alt.Scale(
+                domain=value_columns,
+                range=['#244A73','#279B8A','#E3A33D']
+            ),
+            legend=alt.Legend(orient='top', titleFontSize=12, labelFontSize=11)
+        ),
+        tooltip=[
+            alt.Tooltip('Period:N', title=period_label),
+            alt.Tooltip('Series:N', title='Category'),
+            alt.Tooltip('Value:Q', title=y_axis_title, format=',.2f' if currency else ',.0f')
+        ]
+    ).properties(
+        title=alt.TitleParams(text=chart_title, anchor='start', fontSize=16, fontWeight='bold'),
+        height=340
+    ).configure_view(
+        stroke='transparent'
+    ).configure_axis(
+        domainColor='#AAB7C4',
+        tickColor='#AAB7C4',
+        labelColor='#34495E',
+        titleColor='#24364B'
+    ).configure_legend(
+        labelColor='#34495E',
+        titleColor='#24364B',
+        padding=8,
+        symbolType='square'
+    )
+    st.altair_chart(chart, use_container_width=True)
+
+
 def page_dashboard():
     st.title("Dashboard")
     stats = [
@@ -594,10 +664,16 @@ def page_dashboard():
     if monthly.empty:
         st.info('આ Month / Year માટે કોઈ Order records નથી.')
     else:
-        st.subheader('Month Wise Quantity Graph')
-        st.line_chart(monthly.set_index('Period')[['Total Order Qty','Dispatched Qty','Pending Qty']],use_container_width=True)
-        st.subheader('Month Wise Amount Graph')
-        st.line_chart(monthly.set_index('Period')[['Total Order Amount','Dispatched Amount','Pending Amount']],use_container_width=True)
+        _dashboard_column_chart(
+            monthly,'Month',
+            ['Total Order Qty','Dispatched Qty','Pending Qty'],
+            'Month Wise Order & Dispatch Quantity','Quantity (Pcs)'
+        )
+        _dashboard_column_chart(
+            monthly,'Month',
+            ['Total Order Amount','Dispatched Amount','Pending Amount'],
+            'Month Wise Order & Dispatch Amount','Amount (₹)',currency=True
+        )
         st.dataframe(monthly,use_container_width=True,hide_index=True,column_config={c:st.column_config.Column(c,alignment='center') for c in monthly.columns})
 
     st.divider()
@@ -610,10 +686,16 @@ def page_dashboard():
     if yearly.empty:
         st.info('પસંદ કરેલા Year માટે કોઈ Order records નથી.')
     else:
-        st.subheader('Year Wise Quantity Graph')
-        st.bar_chart(yearly.set_index('Period')[['Total Order Qty','Dispatched Qty','Pending Qty']],use_container_width=True)
-        st.subheader('Year Wise Amount Graph')
-        st.bar_chart(yearly.set_index('Period')[['Total Order Amount','Dispatched Amount','Pending Amount']],use_container_width=True)
+        _dashboard_column_chart(
+            yearly,'Year',
+            ['Total Order Qty','Dispatched Qty','Pending Qty'],
+            'Year Wise Order & Dispatch Quantity','Quantity (Pcs)'
+        )
+        _dashboard_column_chart(
+            yearly,'Year',
+            ['Total Order Amount','Dispatched Amount','Pending Amount'],
+            'Year Wise Order & Dispatch Amount','Amount (₹)',currency=True
+        )
         st.dataframe(yearly,use_container_width=True,hide_index=True,column_config={c:st.column_config.Column(c,alignment='center') for c in yearly.columns})
 
 
