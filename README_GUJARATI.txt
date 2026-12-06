@@ -1,22 +1,22 @@
-SHUBHVASTRA DASHBOARD - PROFESSIONAL 2D COLUMN GRAPH UPDATE
+SHUBHVASTRA - STREAMLIT REQUIREMENTS INSTALL FIX
 
-Changes:
-- Month Wise Quantity and Amount charts now use grouped 2D vertical column charts.
-- Year Wise Quantity and Amount charts now use grouped 2D vertical column charts.
-- Each chart has a clear X-axis title (Month / Year) and Y-axis title (Quantity (Pcs) / Amount (₹)).
-- Added consistent series legend for Total Order, Dispatched and Pending.
-- Added hover tooltips, readable labels, gridlines and a professional restrained color palette.
-- Existing dashboard filters, summary cards, data calculations, tables and other app pages remain unchanged.
+Cause identified:
+The previous requirements.txt contained the Altair dependency with a literal "\\n" at the end of its version constraint. This can make pip reject the requirement line during Streamlit Cloud dependency installation.
 
-Dependency:
-- Added altair>=5.0,<6.0 to requirements.txt for explicit chart dependency.
+Fix:
+- Removed the unnecessary explicit Altair line from requirements.txt.
+- Streamlit itself installs its compatible Altair dependency.
+- Kept the professional 2D column graph implementation unchanged.
+- Kept all other application files, logos, configuration and requirements unchanged.
 
 Deployment:
-1. Keep a backup of the current app.py.
-2. Extract this ZIP and replace app.py and requirements.txt in GitHub.
-3. Keep database, logos, Streamlit secrets and other configuration unchanged.
-4. Commit and allow Streamlit Cloud to install the Altair dependency and reboot.
+1. Extract this ZIP.
+2. Replace app.py and requirements.txt in GitHub (or at minimum requirements.txt).
+3. Keep database, Streamlit secrets, logos and other configuration unchanged.
+4. Commit and reboot Streamlit Cloud.
 
 Validation:
-- Python syntax validation passed.
-- Live Streamlit visual testing must be completed after deployment.
+- Python syntax check passed.
+- ZIP integrity check passed.
+- Requirements file checked for malformed literal escape sequences.
+- Live Streamlit Cloud installation must be confirmed after deployment.
