@@ -1240,87 +1240,127 @@ def page_order_form(edit_id=None):
 
 
 def page_orders():
+    st.markdown("""
+    <style>
+    @media (max-width: 767px) {
+      .st-key-order_list_mobile_scope [data-testid="stHorizontalBlock"] {
+        display:grid !important; grid-template-columns:repeat(2,minmax(0,1fr)) !important;
+        gap:10px 12px !important; align-items:start !important;
+      }
+      .st-key-order_list_mobile_scope [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+        width:auto !important; min-width:0 !important; flex:unset !important; padding:0 !important;
+      }
+      .st-key-order_list_mobile_scope .order-list-header {display:none !important;}
+      .st-key-order_list_mobile_scope .order-mobile-label {
+        display:block !important; margin:0 0 4px 0 !important; color:#64748b !important;
+        font-size:11px !important; line-height:1.25 !important; font-weight:750 !important;
+        letter-spacing:.25px !important; text-transform:uppercase !important;
+      }
+      .st-key-order_list_mobile_scope [data-testid="stVerticalBlockBorderWrapper"] {
+        border:1px solid #d7e1ec !important; border-radius:14px !important;
+        background:#fff !important; box-shadow:0 2px 9px rgba(24,49,78,.06) !important;
+        padding:13px 14px !important; margin:0 0 12px 0 !important;
+      }
+      .st-key-order_list_mobile_scope [data-testid="stVerticalBlockBorderWrapper"] [data-testid="stMarkdownContainer"] p {
+        margin-bottom:2px !important; overflow-wrap:anywhere !important;
+        font-size:14px !important; line-height:1.35 !important;
+      }
+      .st-key-order_list_mobile_scope [data-testid="stButton"] button,
+      .st-key-order_list_mobile_scope [data-testid="stDownloadButton"] button {
+        min-height:40px !important; width:100% !important; border-radius:9px !important;
+        font-size:13px !important; padding:5px 8px !important;
+      }
+    }
+    @media (min-width:768px) {
+      .st-key-order_list_mobile_scope .order-mobile-label {display:none !important;}
+    }
+    </style>
+    """, unsafe_allow_html=True)
     st.title("Order List")
-    search=st.text_input("Search Order Number / Party", key="order_history_search", placeholder="Type order number or party name…")
-    # Streamlit reruns on each text change, so the results filter immediately without Enter.
-    df=q("""SELECT o.id AS ID,o.order_no AS "Order Number",o.order_date AS "Order Date",
-             p.party_name AS "Party Name",
-             COALESCE(SUM(CASE WHEN o.cancelled=0 AND s.cancelled=0 THEN (CASE WHEN s.ordered_qty
-               - COALESCE((SELECT SUM(d.qty) FROM order_dispatches d WHERE d.order_size_id=s.id),0)
-               - COALESCE((SELECT SUM(c.qty) FROM order_size_cancellations c WHERE c.order_size_id=s.id),0) > 0
-               THEN s.ordered_qty
-               - COALESCE((SELECT SUM(d.qty) FROM order_dispatches d WHERE d.order_size_id=s.id),0)
-               - COALESCE((SELECT SUM(c.qty) FROM order_size_cancellations c WHERE c.order_size_id=s.id),0)
-               ELSE 0 END) ELSE 0 END),0) AS "Pending Qty",
-             COALESCE(SUM(s.ordered_qty),0) AS Qty,
-             COALESCE(SUM(s.ordered_qty * i.piece_rate * (1-COALESCE(i.discount,0)/100.0)),0) AS Amount,
-             COALESCE(a.agent_name,'') AS "Agent Name",o.cancelled AS Cancelled,
-             CASE WHEN EXISTS (SELECT 1 FROM order_dispatches d
-               JOIN order_item_sizes ds ON ds.id=d.order_size_id
-               JOIN order_items di ON di.id=ds.order_item_id
-               WHERE di.order_id=o.id) THEN 1 ELSE 0 END AS "Has Dispatch"
-             FROM orders o JOIN parties p ON p.id=o.party_id LEFT JOIN agents a ON a.id=p.agent_id
-             LEFT JOIN order_items i ON i.order_id=o.id LEFT JOIN order_item_sizes s ON s.order_item_id=i.id
-             WHERE (:s='' OR CAST(o.order_no AS VARCHAR) LIKE :likeq OR LOWER(p.party_name) LIKE LOWER(:likeq))
-             GROUP BY o.id,o.order_no,o.order_date,p.party_name,a.agent_name,o.cancelled
-             ORDER BY o.order_no DESC LIMIT 1000""",{"s":search.strip(),"likeq":f"%{search.strip()}%"})
-    if df.empty:
-        st.info("કોઈ Order મળ્યો નથી." if search.strip() else "હજુ કોઈ Order નથી.")
-        return
-    st.caption(f"કુલ {len(df)} orders")
-    h=st.columns([1.0,1.1,1.8,.65,.65,1.0,1.25,.75,.95,.85])
-    for c, label in zip(h,["Order No.","Order Date","Party Name","Qty","Pending","Amount","Agent Name","Edit","PDF","Delete"]):
-        c.markdown(f"**{label}**")
-    # Compact row layout with the requested fields and actions on the same row.
-    for _, row in df.iterrows():
-        oid=int(row["ID"])
-        with st.container(border=True):
-            cols=st.columns([1.0,1.1,1.8,.65,.65,1.0,1.25,.75,.95,.85])
-            cols[0].markdown(f"**#{int(row['Order Number'])}**")
-            cols[1].write(str(row["Order Date"])[:10])
-            cols[2].write(str(row["Party Name"]))
-            cols[3].write(int(row["Qty"]))
-            pending_qty=int(row["Pending Qty"] or 0)
-            cols[4].write(pending_qty)
-            cols[5].write(f"₹{float(row['Amount'] or 0):,.2f}")
-            cols[6].write(str(row["Agent Name"] or "—"))
-            # A fully dispatched/cancelled order is read-only in Order List.
-            if is_admin() and pending_qty>0 and not int(row["Cancelled"] or 0):
-                if cols[7].button("Edit",key=f"history_edit_{oid}",use_container_width=True):
-                    st.session_state["edit_order_id"]=oid
-                    st.session_state["pending_page"]="Utilities"
-                    st.session_state["top_utilities_submenu"]="Order History / Order List"
-                    st.rerun()
-            else:
-                cols[7].write("—")
-            pdfrow=one("SELECT o.*,p.party_name,p.phone_number,p.address,p.city,p.state,p.gst_number,p.reference,p.transport_details,p.transport_gst_number,COALESCE(a.agent_name,'') agent_name FROM orders o JOIN parties p ON p.id=o.party_id LEFT JOIN agents a ON a.id=p.agent_id WHERE o.id=:id",{"id":oid})
-            if pdfrow:
-                pdfrow["packaging"] = ", ".join(json.loads(pdfrow.get("packaging") or "[]")) if str(pdfrow.get("packaging") or "").startswith("[") else str(pdfrow.get("packaging") or "")
-                pdfitems=q('SELECT i.sr_no AS Sr,i.particulars AS Particulars,i.piece_rate AS "WSP Rate",i.discount AS Discount,s.size_code AS Size,s.ordered_qty AS Qty,(SELECT COALESCE(SUM(d.qty),0) FROM order_dispatches d WHERE d.order_size_id=s.id) AS Dispatched FROM order_items i JOIN order_item_sizes s ON s.order_item_id=i.id WHERE i.order_id=:id ORDER BY i.sr_no,s.size_code',{"id":oid})
-                cols[8].download_button("PDF",order_pdf_bytes(pdfrow,pdfitems),file_name=order_pdf_filename(pdfrow),mime="application/pdf",key=f"history_pdf_{oid}",use_container_width=True)
-            if is_admin() and pending_qty>0 and not int(row["Cancelled"] or 0) and not int(row["Has Dispatch"] or 0):
-                if cols[9].button("Delete",key=f"history_delete_{oid}",use_container_width=True):
-                    st.session_state["confirm_delete_order_id"]=oid
-            else:
-                cols[9].write("—")
-    # Delete is intentionally restricted to Admin; members and staff do not see this control.
-    del_id=st.session_state.get("confirm_delete_order_id")
-    if is_admin() and del_id and not df.empty and del_id in df.ID.astype(int).tolist():
-        target=df.loc[df.ID.astype(int)==int(del_id)].iloc[0]
-        st.warning(f"Order #{int(target['Order Number'])} delete કરવો છે? આ action પાછું ફેરવી શકાતું નથી.")
-        yes,no=st.columns(2)
-        if yes.button("Confirm Delete",type="primary",key="history_confirm_delete"):
-            dispatched=one("SELECT d.id FROM order_dispatches d JOIN order_item_sizes s ON s.id=d.order_size_id JOIN order_items i ON i.id=s.order_item_id WHERE i.order_id=:id LIMIT 1",{"id":int(del_id)})
-            has_cancellations=one("SELECT c.id FROM order_size_cancellations c JOIN order_item_sizes s ON s.id=c.order_size_id JOIN order_items i ON i.id=s.order_item_id WHERE i.order_id=:id LIMIT 1",{"id":int(del_id)})
-            if dispatched or has_cancellations:
-                st.error("Dispatch અથવા cancellation history ધરાવતો order delete કરી શકાતો નથી.")
-            else:
-                run("DELETE FROM order_items WHERE order_id=:id",{"id":int(del_id)})
-                run("DELETE FROM orders WHERE id=:id",{"id":int(del_id)})
-                st.session_state.pop("confirm_delete_order_id",None); st.success("Order delete થયો."); st.rerun()
-        if no.button("Cancel",key="history_cancel_delete"):
-            st.session_state.pop("confirm_delete_order_id",None); st.rerun()
-
+    with st.container(key="order_list_mobile_scope"):
+        search=st.text_input("Search Order Number / Party", key="order_history_search", placeholder="Type order number or party name…")
+        df=q("""SELECT o.id AS ID,o.order_no AS "Order Number",o.order_date AS "Order Date",
+                 p.party_name AS "Party Name",
+                 COALESCE(SUM(CASE WHEN o.cancelled=0 AND s.cancelled=0 THEN (CASE WHEN s.ordered_qty
+                   - COALESCE((SELECT SUM(d.qty) FROM order_dispatches d WHERE d.order_size_id=s.id),0)
+                   - COALESCE((SELECT SUM(c.qty) FROM order_size_cancellations c WHERE c.order_size_id=s.id),0) > 0
+                   THEN s.ordered_qty
+                   - COALESCE((SELECT SUM(d.qty) FROM order_dispatches d WHERE d.order_size_id=s.id),0)
+                   - COALESCE((SELECT SUM(c.qty) FROM order_size_cancellations c WHERE c.order_size_id=s.id),0)
+                   ELSE 0 END) ELSE 0 END),0) AS "Pending Qty",
+                 COALESCE(SUM(s.ordered_qty),0) AS Qty,
+                 COALESCE(SUM(s.ordered_qty * i.piece_rate * (1-COALESCE(i.discount,0)/100.0)),0) AS Amount,
+                 COALESCE(a.agent_name,'') AS "Agent Name",o.cancelled AS Cancelled,
+                 CASE WHEN EXISTS (SELECT 1 FROM order_dispatches d
+                   JOIN order_item_sizes ds ON ds.id=d.order_size_id
+                   JOIN order_items di ON di.id=ds.order_item_id
+                   WHERE di.order_id=o.id) THEN 1 ELSE 0 END AS "Has Dispatch"
+                 FROM orders o JOIN parties p ON p.id=o.party_id LEFT JOIN agents a ON a.id=p.agent_id
+                 LEFT JOIN order_items i ON i.order_id=o.id LEFT JOIN order_item_sizes s ON s.order_item_id=i.id
+                 WHERE (:s='' OR CAST(o.order_no AS VARCHAR) LIKE :likeq OR LOWER(p.party_name) LIKE LOWER(:likeq))
+                 GROUP BY o.id,o.order_no,o.order_date,p.party_name,a.agent_name,o.cancelled
+                 ORDER BY o.order_no DESC LIMIT 1000""",{"s":search.strip(),"likeq":f"%{search.strip()}%"})
+        if df.empty:
+            st.info("કોઈ Order મળ્યો નથી." if search.strip() else "હજુ કોઈ Order નથી.")
+            return
+        st.caption(f"કુલ {len(df)} orders")
+        h=st.columns([1.0,1.1,1.8,.65,.65,1.0,1.25,.75,.95,.85])
+        for c, label in zip(h,["Order No.","Order Date","Party Name","Qty","Pending","Amount","Agent Name","Edit","PDF","Delete"]):
+            c.markdown(f'<div class="order-list-header"><b>{label}</b></div>',unsafe_allow_html=True)
+        for _, row in df.iterrows():
+            oid=int(row["ID"])
+            with st.container(border=True):
+                cols=st.columns([1.0,1.1,1.8,.65,.65,1.0,1.25,.75,.95,.85])
+                mobile_fields=[
+                    ("Order No.", lambda: cols[0].markdown(f"**#{int(row['Order Number'])}**")),
+                    ("Order Date", lambda: cols[1].write(str(row["Order Date"])[:10])),
+                    ("Party Name", lambda: cols[2].write(str(row["Party Name"]))),
+                    ("Total Qty", lambda: cols[3].write(int(row["Qty"]))),
+                    ("Pending Qty", lambda: cols[4].write(int(row["Pending Qty"] or 0))),
+                    ("Amount", lambda: cols[5].write(f"₹{float(row['Amount'] or 0):,.2f}")),
+                    ("Agent Name", lambda: cols[6].write(str(row["Agent Name"] or "—"))),
+                ]
+                for col_index, (label, render_value) in enumerate(mobile_fields):
+                    cols[col_index].markdown(f'<div class="order-mobile-label">{label}</div>',unsafe_allow_html=True)
+                    render_value()
+                pending_qty=int(row["Pending Qty"] or 0)
+                cols[7].markdown('<div class="order-mobile-label">Edit</div>',unsafe_allow_html=True)
+                if is_admin() and pending_qty>0 and not int(row["Cancelled"] or 0):
+                    if cols[7].button("Edit",key=f"history_edit_{oid}",use_container_width=True):
+                        st.session_state["edit_order_id"]=oid
+                        st.session_state["pending_page"]="Utilities"
+                        st.session_state["top_utilities_submenu"]="Order History / Order List"
+                        st.rerun()
+                else:
+                    cols[7].write("—")
+                cols[8].markdown('<div class="order-mobile-label">PDF</div>',unsafe_allow_html=True)
+                pdfrow=one("SELECT o.*,p.party_name,p.phone_number,p.address,p.city,p.state,p.gst_number,p.reference,p.transport_details,p.transport_gst_number,COALESCE(a.agent_name,'') agent_name FROM orders o JOIN parties p ON p.id=o.party_id LEFT JOIN agents a ON a.id=p.agent_id WHERE o.id=:id",{"id":oid})
+                if pdfrow:
+                    pdfrow["packaging"] = ", ".join(json.loads(pdfrow.get("packaging") or "[]")) if str(pdfrow.get("packaging") or "").startswith("[") else str(pdfrow.get("packaging") or "")
+                    pdfitems=q('SELECT i.sr_no AS Sr,i.particulars AS Particulars,i.piece_rate AS "WSP Rate",i.discount AS Discount,s.size_code AS Size,s.ordered_qty AS Qty,(SELECT COALESCE(SUM(d.qty),0) FROM order_dispatches d WHERE d.order_size_id=s.id) AS Dispatched FROM order_items i JOIN order_item_sizes s ON s.order_item_id=i.id WHERE i.order_id=:id ORDER BY i.sr_no,s.size_code',{"id":oid})
+                    cols[8].download_button("PDF",order_pdf_bytes(pdfrow,pdfitems),file_name=order_pdf_filename(pdfrow),mime="application/pdf",key=f"history_pdf_{oid}",use_container_width=True)
+                cols[9].markdown('<div class="order-mobile-label">Delete</div>',unsafe_allow_html=True)
+                if is_admin() and pending_qty>0 and not int(row["Cancelled"] or 0) and not int(row["Has Dispatch"] or 0):
+                    if cols[9].button("Delete",key=f"history_delete_{oid}",use_container_width=True):
+                        st.session_state["confirm_delete_order_id"]=oid
+                else:
+                    cols[9].write("—")
+        del_id=st.session_state.get("confirm_delete_order_id")
+        if is_admin() and del_id and not df.empty and del_id in df.ID.astype(int).tolist():
+            target=df.loc[df.ID.astype(int)==int(del_id)].iloc[0]
+            st.warning(f"Order #{int(target['Order Number'])} delete કરવો છે? આ action પાછું ફેરવી શકાતું નથી.")
+            yes,no=st.columns(2)
+            if yes.button("Confirm Delete",type="primary",key="history_confirm_delete"):
+                dispatched=one("SELECT d.id FROM order_dispatches d JOIN order_item_sizes s ON s.id=d.order_size_id JOIN order_items i ON i.id=s.order_item_id WHERE i.order_id=:id LIMIT 1",{"id":int(del_id)})
+                has_cancellations=one("SELECT c.id FROM order_size_cancellations c JOIN order_item_sizes s ON s.id=c.order_size_id JOIN order_items i ON i.id=s.order_item_id WHERE i.order_id=:id LIMIT 1",{"id":int(del_id)})
+                if dispatched or has_cancellations:
+                    st.error("Dispatch અથવા cancellation history ધરાવતો order delete કરી શકાતો નથી.")
+                else:
+                    run("DELETE FROM order_items WHERE order_id=:id",{"id":int(del_id)})
+                    run("DELETE FROM orders WHERE id=:id",{"id":int(del_id)})
+                    st.session_state.pop("confirm_delete_order_id",None); st.success("Order delete થયો."); st.rerun()
+            if no.button("Cancel",key="history_cancel_delete"):
+                st.session_state.pop("confirm_delete_order_id",None); st.rerun()
 
 def page_order_details():
     oid=int(st.session_state.get("selected_order",0)); o=one("SELECT o.*,p.party_name,p.phone_number,p.address,p.city,p.state,p.reference,a.agent_name FROM orders o JOIN parties p ON p.id=o.party_id LEFT JOIN agents a ON a.id=p.agent_id WHERE o.id=:id",{"id":oid})
