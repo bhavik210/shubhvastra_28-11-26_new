@@ -1,5 +1,6 @@
 import os, io, csv, json, hashlib, base64
 from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
 import pandas as pd
 import streamlit as st
@@ -408,7 +409,7 @@ def header():
     logo_html = f'<img class="brandlogo" src="data:image/png;base64,{__import__("base64").b64encode(logo.read_bytes()).decode()}" alt="Shubhvastra logo">' if logo.exists() else ''
     st.markdown(
         f'<div class="brandbar">{logo_html}<div class="brandcopy"><div class="brandtitle">SHUBHVASTRA</div>'
-        '<div class="brandsub">ORDER MANAGEMENT SYSTEM · 2026 EDITION</div></div>'
+        f'<div class="brandsub">ORDER MANAGEMENT SYSTEM · {datetime.now(ZoneInfo("Asia/Kolkata")).year} EDITION</div></div>'
         '</div>',
         unsafe_allow_html=True
     )
