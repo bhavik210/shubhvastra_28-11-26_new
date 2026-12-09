@@ -1,20 +1,21 @@
-SHUBHVASTRA - LOGOUT & BACKUP BUTTON LAYOUT UPDATE
+SHUBHVASTRA - BUTTON ORDER & COLOR FIX
 
 Changes:
-- Logout and Backup actions now appear side-by-side in the top navigation.
-- Logout button has a distinct dark red background with high-contrast white text.
-- Backup button has a distinct blue background with high-contrast white text.
-- Backup remains visible only when is_admin() is true. Staff and other non-admin roles do not get the Backup button.
-- Backup still downloads the current complete database snapshot (.db) using the same helper as Utilities > Backup & Restore.
-- Existing navigation, Logout action, database, reports, orders, logos and other features are unchanged.
+- Admin view: Backup button is on the LEFT and Logout button is on the RIGHT.
+- Backup has a strong blue background (#1769AA) with white text.
+- Logout has a strong dark red background (#B42318) with white text.
+- Added resilient CSS selectors for Streamlit keyed widget wrappers so the styles apply to the actual buttons.
+- Backup is only rendered for is_admin() users. Staff and all non-admin users see Logout only.
+- Backup download still uses the existing complete database snapshot function and downloads .db.
+- Existing database, business records, logos, requirements and application features are preserved.
 
 Deployment:
-1. Keep a copy of the current GitHub app.py.
+1. Backup current GitHub app.py.
 2. Extract this ZIP and replace app.py in GitHub.
-3. Do not replace database, requirements.txt, logos or Streamlit Secrets.
-4. Commit changes and reboot the Streamlit app.
+3. Do not replace the database, requirements.txt, logos or Secrets.
+4. Commit and reboot Streamlit Cloud.
 
 Validation:
-- Python AST syntax check passed.
+- Python syntax check passed.
 - ZIP integrity check passed.
-- Verify role-based visibility and download after deploying to Streamlit Cloud.
+- Confirm final visual colors and admin/non-admin visibility in live app after deployment.
