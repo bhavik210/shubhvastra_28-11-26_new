@@ -2545,6 +2545,25 @@ div[data-testid="st-key-top_navigation"] [data-testid="stSelectbox"] [data-basew
   min-height:34px!important;border-radius:7px!important;border:1px solid #d4e0e9!important;
   background:#fff!important;color:#173b5c!important;
 }
+/* Top navigation action buttons: distinct, high-contrast professional colors. */
+div[data-testid="st-key-top_navigation_logout"] button{
+  background:#b42318!important;border:1px solid #912018!important;
+  color:#ffffff!important;-webkit-text-fill-color:#ffffff!important;
+  font-weight:750!important;border-radius:9px!important;
+  box-shadow:0 2px 5px rgba(180,35,24,.18)!important;
+}
+div[data-testid="st-key-top_navigation_logout"] button:hover{
+  background:#912018!important;border-color:#7a1b16!important;
+}
+div[data-testid="st-key-top_navigation_database_backup"] button{
+  background:#1769aa!important;border:1px solid #12578f!important;
+  color:#ffffff!important;-webkit-text-fill-color:#ffffff!important;
+  font-weight:750!important;border-radius:9px!important;
+  box-shadow:0 2px 5px rgba(23,105,170,.18)!important;
+}
+div[data-testid="st-key-top_navigation_database_backup"] button:hover{
+  background:#12578f!important;border-color:#0e4776!important;
+}
 @media(max-width:700px){
   div[data-testid="st-key-top_navigation"]{padding:7px!important;margin:0 0 10px!important;}
   div[data-testid="st-key-top_navigation"] [data-testid="stRadio"] [role="radiogroup"]{gap:5px!important;}
@@ -2553,7 +2572,7 @@ div[data-testid="st-key-top_navigation"] [data-testid="stSelectbox"] [data-basew
 </style>""",unsafe_allow_html=True)
 
 with st.container(key="top_navigation"):
-    nav_col, logout_col = st.columns([10, 1], gap="small")
+    nav_col, action_col = st.columns([10, 2.4], gap="small")
     with nav_col:
         page = st.radio(
             "Navigation", menu,
@@ -2561,30 +2580,37 @@ with st.container(key="top_navigation"):
             horizontal=True, key="top_main_navigation",
             label_visibility="collapsed", on_change=_sync_top_navigation
         )
-    with logout_col:
-        if st.button("Logout", key="top_navigation_logout", use_container_width=True):
-            st.session_state.pop("authenticated_user", None)
-            st.session_state.pop("main_navigation", None)
-            st.session_state.pop("top_main_navigation", None)
-            st.rerun()
-
-        # Full database backup shortcut directly below Logout (admin only).
-        # Uses the same live-table snapshot function as Utilities > Backup & Restore.
+    with action_col:
+        # Keep the two actions side-by-side. Backup is deliberately admin-only.
         if is_admin():
-            try:
-                _nav_backup_date = datetime.now(ZoneInfo("Asia/Kolkata")).date()
-                _nav_db_backup = make_sqlite_database_backup()
-                st.download_button(
-                    "⬇ Backup",
-                    data=_nav_db_backup,
-                    file_name=f"shubhvastra_database_{_nav_backup_date.isoformat()}.db",
-                    mime="application/vnd.sqlite3",
-                    key="top_navigation_database_backup",
-                    use_container_width=True,
-                    help="Download latest complete database backup (.db)"
-                )
-            except Exception as _nav_backup_error:
-                st.error(f"Backup error: {_nav_backup_error}")
+            logout_action_col, backup_action_col = st.columns(2, gap="small")
+        else:
+            logout_action_col = st.container()
+            backup_action_col = None
+
+        with logout_action_col:
+            if st.button("Logout", key="top_navigation_logout", use_container_width=True):
+                st.session_state.pop("authenticated_user", None)
+                st.session_state.pop("main_navigation", None)
+                st.session_state.pop("top_main_navigation", None)
+                st.rerun()
+
+        if is_admin() and backup_action_col is not None:
+            with backup_action_col:
+                try:
+                    _nav_backup_date = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+                    _nav_db_backup = make_sqlite_database_backup()
+                    st.download_button(
+                        "⬇ Backup",
+                        data=_nav_db_backup,
+                        file_name=f"shubhvastra_database_{_nav_backup_date.isoformat()}.db",
+                        mime="application/vnd.sqlite3",
+                        key="top_navigation_database_backup",
+                        use_container_width=True,
+                        help="Download latest complete database backup (.db)"
+                    )
+                except Exception as _nav_backup_error:
+                    st.error(f"Backup error: {_nav_backup_error}")
 
     # Contextual submenu is rendered immediately below the selected main menu.
     if page == "Pending to Dispatched":

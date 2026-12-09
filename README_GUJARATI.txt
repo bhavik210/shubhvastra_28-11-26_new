@@ -1,21 +1,20 @@
-SHUBHVASTRA - QUICK DATABASE BACKUP BUTTON
+SHUBHVASTRA - LOGOUT & BACKUP BUTTON LAYOUT UPDATE
 
-Feature added:
-- An admin-only "⬇ Backup" download button appears directly below the Logout button in the top navigation.
-- Clicking it immediately downloads a .db file containing a current snapshot of all application database tables and records.
-- It calls the same make_sqlite_database_backup() helper used by Utilities > Backup & Restore > Download Database File (.db).
-- Filename format: shubhvastra_database_YYYY-MM-DD.db (India date, Asia/Kolkata).
-- Non-admin users do not see the backup button, to protect party, order and user-access data.
-- Existing Logout behavior and Utilities > Backup & Restore downloads remain unchanged.
+Changes:
+- Logout and Backup actions now appear side-by-side in the top navigation.
+- Logout button has a distinct dark red background with high-contrast white text.
+- Backup button has a distinct blue background with high-contrast white text.
+- Backup remains visible only when is_admin() is true. Staff and other non-admin roles do not get the Backup button.
+- Backup still downloads the current complete database snapshot (.db) using the same helper as Utilities > Backup & Restore.
+- Existing navigation, Logout action, database, reports, orders, logos and other features are unchanged.
 
 Deployment:
-1. Backup the current GitHub app.py.
-2. Extract this ZIP.
-3. Replace app.py in GitHub with the included app.py.
-4. Keep requirements.txt, database, logos, Streamlit config and Secrets unchanged.
-5. Commit changes and reboot Streamlit Cloud.
+1. Keep a copy of the current GitHub app.py.
+2. Extract this ZIP and replace app.py in GitHub.
+3. Do not replace database, requirements.txt, logos or Streamlit Secrets.
+4. Commit changes and reboot the Streamlit app.
 
 Validation:
 - Python AST syntax check passed.
 - ZIP integrity check passed.
-- Live Streamlit UI/download test must be completed after deployment.
+- Verify role-based visibility and download after deploying to Streamlit Cloud.
