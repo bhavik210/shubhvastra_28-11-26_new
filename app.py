@@ -2215,66 +2215,6 @@ def make_sqlite_database_backup():
     return buff.getvalue()
 
 
-
-# ------------------------------------------------------------------
-# GOOGLE DRIVE DATABASE BACKUP
-# ------------------------------------------------------------------
-GOOGLE_DRIVE_BACKUP_FOLDER_URL = "https://drive.google.com/drive/u/2/folders/1PPTh-R0wK4lqdhiYy8y9oHFUQe4VMBTz"
-GOOGLE_DRIVE_BACKUP_FOLDER_ID = "1PPTh-R0wK4lqdhiYy8y9oHFUQe4VMBTz"
-GOOGLE_DRIVE_BACKUP_FILENAME = "Shubhvastra_Latest_Database_Backup.db"
-
-
-def upload_database_backup_to_google_drive():
-    """Upload the latest portable database snapshot; replace the same named file."""
-    try:
-        service_account_info = dict(st.secrets["gdrive_service_account"])
-    except Exception as exc:
-        raise RuntimeError(
-            "Google Drive credentials configure નથી. README_GUJARATI.txt માં આપેલી "
-            "Streamlit Secrets setup પૂર્ણ કરો."
-        ) from exc
-
-    try:
-        from google.oauth2.service_account import Credentials
-        from googleapiclient.discovery import build
-        from googleapiclient.http import MediaIoBaseUpload
-    except ImportError as exc:
-        raise RuntimeError(
-            "Google Drive package install થયું નથી. requirements.txt માંથી dependencies install કરો."
-        ) from exc
-
-    credentials = Credentials.from_service_account_info(
-        service_account_info,
-        scopes=["https://www.googleapis.com/auth/drive"]
-    )
-    drive = build("drive", "v3", credentials=credentials, cache_discovery=False)
-    db_bytes = make_sqlite_database_backup()
-    media = MediaIoBaseUpload(io.BytesIO(db_bytes), mimetype="application/x-sqlite3", resumable=True)
-
-    escaped_name = GOOGLE_DRIVE_BACKUP_FILENAME.replace("\\", "\\\\").replace("'", "\\'")
-    query = f"name='{escaped_name}' and '{GOOGLE_DRIVE_BACKUP_FOLDER_ID}' in parents and trashed=false"
-    matches = drive.files().list(
-        q=query, spaces="drive", pageSize=10, orderBy="modifiedTime desc",
-        fields="files(id,name,modifiedTime)"
-    ).execute().get("files", [])
-
-    if matches:
-        result = drive.files().update(
-            fileId=matches[0]["id"], media_body=media, fields="id,name,modifiedTime"
-        ).execute()
-        action = "updated"
-    else:
-        result = drive.files().create(
-            body={"name": GOOGLE_DRIVE_BACKUP_FILENAME,
-                  "parents": [GOOGLE_DRIVE_BACKUP_FOLDER_ID],
-                  "mimeType": "application/x-sqlite3"},
-            media_body=media, fields="id,name,modifiedTime"
-        ).execute()
-        action = "uploaded"
-
-    return {"id": result.get("id"), "name": result.get("name", GOOGLE_DRIVE_BACKUP_FILENAME),
-            "modified": result.get("modifiedTime"), "size": len(db_bytes), "action": action}
-
 def make_party_master_csv():
     """Export the latest Party Master rows with their linked Agent names."""
     frame = q("""SELECT p.id AS Party_ID, p.party_name AS Party_Name,
@@ -2628,28 +2568,23 @@ with st.container(key="top_navigation"):
             st.session_state.pop("top_main_navigation", None)
             st.rerun()
 
+        # Full database backup shortcut directly below Logout (admin only).
+        # Uses the same live-table snapshot function as Utilities > Backup & Restore.
         if is_admin():
-            if st.button("☁️ Backup", key="top_navigation_drive_backup", use_container_width=True,
-                         help="Latest database backup Google Drive folder માં upload કરો"):
-                try:
-                    with st.spinner("Google Drive માં latest database backup upload થઈ રહ્યું છે..."):
-                        drive_backup_result = upload_database_backup_to_google_drive()
-                    st.session_state["drive_backup_result"] = drive_backup_result
-                    st.session_state["drive_backup_error"] = None
-                except Exception as drive_error:
-                    st.session_state["drive_backup_error"] = str(drive_error)
-                    st.session_state["drive_backup_result"] = None
-
-            if st.session_state.get("drive_backup_result"):
-                result = st.session_state["drive_backup_result"]
-                st.success("Database backup Google Drive માં સફળતાપૂર્વક save થયું.")
-                st.caption(f"File: {result['name']} · {result['size']:,} bytes")
-                st.link_button("Open Drive Folder", GOOGLE_DRIVE_BACKUP_FOLDER_URL,
-                               use_container_width=True)
-            elif st.session_state.get("drive_backup_error"):
-                st.error("Drive Backup: " + st.session_state["drive_backup_error"])
-                st.link_button("Open Drive Folder", GOOGLE_DRIVE_BACKUP_FOLDER_URL,
-                               use_container_width=True)
+            try:
+                _nav_backup_date = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+                _nav_db_backup = make_sqlite_database_backup()
+                st.download_button(
+                    "⬇ Backup",
+                    data=_nav_db_backup,
+                    file_name=f"shubhvastra_database_{_nav_backup_date.isoformat()}.db",
+                    mime="application/vnd.sqlite3",
+                    key="top_navigation_database_backup",
+                    use_container_width=True,
+                    help="Download latest complete database backup (.db)"
+                )
+            except Exception as _nav_backup_error:
+                st.error(f"Backup error: {_nav_backup_error}")
 
     # Contextual submenu is rendered immediately below the selected main menu.
     if page == "Pending to Dispatched":
