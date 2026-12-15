@@ -60,3 +60,10 @@ Version 8 updates:
 - Order List Edit navigates to New Order with selected order ID.
 - Order List Delete removes dependent size rows and order items in one transaction, after dispatch/cancellation history checks.
 - Python syntax compilation passed; live Render verification remains required.
+
+
+Version 9 fixes:
+- Order List Edit no longer mutates top_main_navigation after widget creation; navigation is applied at the start of the next run.
+- Delete button is available for admin on orders with no dispatch history, including zero-pending/cancelled orders, subject to cancellation-history protection.
+- Dashboard metric and performance errors are isolated so login does not crash the entire dashboard; exact DB errors are shown for diagnosis.
+- Python syntax compilation passed. Live Render/PostgreSQL end-to-end testing remains required.

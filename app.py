@@ -690,10 +690,22 @@ def page_dashboard():
       ("Pending Orders", "SELECT COUNT(DISTINCT o.id) n FROM orders o JOIN order_items i ON i.order_id=o.id JOIN order_item_sizes s ON s.order_item_id=i.id WHERE o.cancelled=0 AND s.cancelled=0 AND s.ordered_qty>(SELECT COALESCE(SUM(d.qty),0) FROM order_dispatches d WHERE d.order_size_id=s.id)+(SELECT COALESCE(SUM(c.qty),0) FROM order_size_cancellations c WHERE c.order_size_id=s.id)")]
     cols=st.columns(5)
     for col,(label,sql) in zip(cols,stats):
-        val=one(sql)["n"]
-        with col: st.markdown(f"<div class='metric-card'><div class='metric-label'>{label}</div><div class='metric-value'>{val}</div></div>",unsafe_allow_html=True)
+        try:
+            result=one(sql)
+            val=int((result or {}).get("n",0) or 0)
+            with col:
+                st.markdown(f"<div class='metric-card'><div class='metric-label'>{label}</div><div class='metric-value'>{val}</div></div>",unsafe_allow_html=True)
+        except Exception as dashboard_stat_error:
+            with col:
+                st.markdown(f"<div class='metric-card'><div class='metric-label'>{label}</div><div class='metric-value'>—</div></div>",unsafe_allow_html=True)
+            st.warning(f"{label} ગણતરી થઈ શકી નથી. Database schema / connection તપાસો. Detail: {dashboard_stat_error}")
 
-    perf=_dashboard_performance_data()
+    try:
+        perf=_dashboard_performance_data()
+    except Exception as dashboard_perf_error:
+        st.error(f"Dashboard Performance Report લોડ થઈ શક્યો નથી: {dashboard_perf_error}")
+        st.info("Dashboardના બાકીના વિભાગો ઉપલબ્ધ રહેશે. કૃપા કરીને આ error detail મોકલો જેથી ચોક્કસ query સુધારી શકાય.")
+        return
     st.divider()
     st.header('Month Wise Growth Report')
     if perf.empty:
@@ -1372,10 +1384,10 @@ def page_orders():
                 cols[7].markdown('<div class="order-mobile-label">Edit</div>',unsafe_allow_html=True)
                 if is_admin() and pending_qty>0 and not int(row["Cancelled"] or 0):
                     if cols[7].button("Edit",key=f"history_edit_{oid}",use_container_width=True):
+                        # Defer navigation widget-state changes until the next script
+                        # run, before top_main_navigation is instantiated.
                         st.session_state["edit_order_id"]=oid
-                        st.session_state["main_navigation"]="New Order"
-                        st.session_state["top_main_navigation"]="New Order"
-                        st.session_state.pop("top_utilities_submenu",None)
+                        st.session_state["pending_order_edit_navigation"]="New Order"
                         st.rerun()
                 else:
                     cols[7].write("—")
@@ -1386,11 +1398,11 @@ def page_orders():
                     pdfitems=q('SELECT i.sr_no AS "Sr",i.particulars AS "Particulars",i.piece_rate AS "WSP Rate",i.discount AS "Discount",s.size_code AS "Size",s.ordered_qty AS "Qty",(SELECT COALESCE(SUM(d.qty),0) FROM order_dispatches d WHERE d.order_size_id=s.id) AS "Dispatched" FROM order_items i JOIN order_item_sizes s ON s.order_item_id=i.id WHERE i.order_id=:id ORDER BY i.sr_no,s.size_code',{"id":oid})
                     cols[8].download_button("PDF",order_pdf_bytes(pdfrow,pdfitems),file_name=order_pdf_filename(pdfrow),mime="application/pdf",key=f"history_pdf_{oid}",use_container_width=True)
                 cols[9].markdown('<div class="order-mobile-label">Delete</div>',unsafe_allow_html=True)
-                if is_admin() and pending_qty>0 and not int(row["Cancelled"] or 0) and not int(row["Has Dispatch"] or 0):
+                if is_admin() and not int(row["Has Dispatch"] or 0):
                     if cols[9].button("Delete",key=f"history_delete_{oid}",use_container_width=True):
                         st.session_state["confirm_delete_order_id"]=oid
                 else:
-                    cols[9].write("—")
+                    cols[9].write("Locked" if int(row["Has Dispatch"] or 0) else "—")
         del_id=st.session_state.get("confirm_delete_order_id")
         if is_admin() and del_id and not df.empty and del_id in df.ID.astype(int).tolist():
             target=df.loc[df.ID.astype(int)==int(del_id)].iloc[0]
@@ -1400,7 +1412,7 @@ def page_orders():
                 dispatched=one("SELECT d.id FROM order_dispatches d JOIN order_item_sizes s ON s.id=d.order_size_id JOIN order_items i ON i.id=s.order_item_id WHERE i.order_id=:id LIMIT 1",{"id":int(del_id)})
                 has_cancellations=one("SELECT c.id FROM order_size_cancellations c JOIN order_item_sizes s ON s.id=c.order_size_id JOIN order_items i ON i.id=s.order_item_id WHERE i.order_id=:id LIMIT 1",{"id":int(del_id)})
                 if dispatched or has_cancellations:
-                    st.error("Dispatch અથવા cancellation history ધરાવતો order delete કરી શકાતો નથી.")
+                    st.error("આ Order સાથે Dispatch અથવા Cancellation History જોડાયેલી છે, તેથી સુરક્ષિત રીતે Delete કરી શકાતો નથી.")
                 else:
                     try:
                         with engine.begin() as conn:
@@ -2654,10 +2666,17 @@ def page_backup_restore():
     st.caption("નોંધ: .db/.sqlite/.sqlite3 અથવા app દ્વારા બનાવેલી Full Backup ZIP upload કરો. Restore પહેલાં database integrity અને જરૂરી tables ચકાસવામાં આવે છે. Restore હાલના live records ને delete કે overwrite કરતું નથી; matching records map કરીને ફક્ત missing records ઉમેરે છે. Uploaded .db અને અલગ Export Parties CSV files માં કોઈ ફેરફાર કરવામાં આવતો નથી. .rar અને CSV restore માટે supported નથી.")
 
 
-# Apply navigation requests before creating the sidebar widget, so buttons can switch pages reliably.
+# Apply navigation requests before creating the navigation widget, so edit buttons
+# never mutate a Streamlit widget key after that widget has been instantiated.
 if "pending_page" in st.session_state:
     st.session_state["main_navigation"] = st.session_state.pop("pending_page")
     st.session_state["page"] = st.session_state["main_navigation"]
+if "pending_order_edit_navigation" in st.session_state:
+    _edit_nav_target = st.session_state.pop("pending_order_edit_navigation")
+    st.session_state["main_navigation"] = _edit_nav_target
+    st.session_state["page"] = _edit_nav_target
+    st.session_state["top_main_navigation"] = _edit_nav_target
+    st.session_state.pop("top_utilities_submenu", None)
 
 header()
 if not require_login():
