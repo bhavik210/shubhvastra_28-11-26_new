@@ -2223,7 +2223,7 @@ def make_party_master_csv():
         p.transport_details AS Transport_Name, p.transport_gst_number AS Transport_ID,
         a.agent_name AS Agent_Name
         FROM parties p LEFT JOIN agents a ON a.id=p.agent_id
-        ORDER BY p.party_name COLLATE NOCASE, p.city COLLATE NOCASE, p.id""")
+        ORDER BY LOWER(p.party_name), LOWER(p.city), p.id""")
     return frame.to_csv(index=False).encode("utf-8-sig")
 
 
