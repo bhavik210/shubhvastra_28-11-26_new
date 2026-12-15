@@ -2249,8 +2249,9 @@ def restore_full_backup(uploaded_bytes, uploaded_name):
     """Safely merge a SQLite backup into the live database.
 
     Parent IDs are remapped when a live row already occupies the source ID.
-    Foreign-key values are rewritten through those mappings before child rows
-    are inserted. Existing live rows are never deleted or overwritten.
+    Foreign-key values must resolve through verified parent mappings before
+    child rows are inserted. Source SQLite FK integrity is checked first.
+    Existing live rows are never deleted or overwritten.
     """
     import sqlite3
     import tempfile
@@ -2287,6 +2288,17 @@ def restore_full_backup(uploaded_bytes, uploaded_name):
             integrity = source.execute("PRAGMA integrity_check").fetchone()[0]
             if integrity != "ok":
                 raise ValueError(f"Database integrity check નિષ્ફળ: {integrity}")
+            # Validate the uploaded SQLite source before touching the live DB.
+            fk_issues = source.execute("PRAGMA foreign_key_check").fetchmany(20)
+            if fk_issues:
+                details = "; ".join(
+                    f"table={r[0]}, rowid={r[1]}, parent={r[2]}, fk_index={r[3]}"
+                    for r in fk_issues
+                )
+                raise ValueError(
+                    "Uploaded SQLite backup માં જ orphan Foreign Key records છે. "
+                    "Live PostgreSQL માં restore શરૂ કરાયો નથી. વિગતો: " + details
+                )
             source_tables = {r[0] for r in source.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
             required = {"agents", "parties", "sku_master", "orders", "order_items",
@@ -2385,7 +2397,18 @@ def restore_full_backup(uploaded_bytes, uploaded_name):
                     for child_col, parent_col in zip(child_cols, parent_cols):
                         old_parent_id = row.get(child_col)
                         if old_parent_id is not None and parent_col == "id":
-                            row[child_col] = id_maps.get(parent_table, {}).get(old_parent_id, old_parent_id)
+                            mapped_parent_id = id_maps.get(parent_table, {}).get(old_parent_id)
+                            if mapped_parent_id is None:
+                                # Never fall back to the source ID: it may point to
+                                # a different live row or to no row at all.
+                                raise ValueError(
+                                    f"Restore અટકાવ્યું: table '{table}' ના column "
+                                    f"'{child_col}' માટે source parent ID {old_parent_id} "
+                                    f"નું mapping મળ્યું નથી ('{parent_table}'). "
+                                    "Backup ના parent/child records ચકાસો. કોઈ અધૂરો "
+                                    "restore commit કરવામાં આવ્યો નથી."
+                                )
+                            row[child_col] = mapped_parent_id
 
                 source_id = source_row.get(id_col) if id_col else None
                 existing = None
