@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 from pathlib import Path
 import pandas as pd
 import streamlit as st
-from sqlalchemy import create_engine, text, inspect, MetaData, Table, Column, Integer, Text
+from sqlalchemy import create_engine, text, inspect, MetaData, Table as SQLTable, Column, Integer, Text
 from sqlalchemy.engine import Engine
 from werkzeug.security import generate_password_hash, check_password_hash
 from reportlab.lib import colors
@@ -2385,7 +2385,7 @@ def restore_full_backup(uploaded_bytes, uploaded_name):
     id_maps = {table: {} for table in table_order}
     # Keep source rows that cannot be attached to a verified parent in a separate
     # recovery table. This preserves the original row data without inventing links.
-    recovery_table = Table(
+    recovery_table = SQLTable(
         "restore_recovery_records", MetaData(),
         Column("id", Integer, primary_key=True, autoincrement=True),
         Column("source_backup", Text, nullable=False),
