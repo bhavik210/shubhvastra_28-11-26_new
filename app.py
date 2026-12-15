@@ -14,6 +14,7 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image as PDFImage
 
+APP_BUILD = "2026.12.15-v11-series-safe"
 BASE = Path(__file__).resolve().parent
 SIZES = ["M", "L", "XL", "XXL"]
 REFERENCES = ["AGENT", "DIRECT", "CHAIN STORE", "EXPORTER"]
@@ -991,11 +992,17 @@ def page_order_form(edit_id=None):
               - COALESCE((SELECT SUM(c.qty) FROM order_size_cancellations c WHERE c.order_size_id=s.id),0) > 0
         ) ORDER BY i.sr_no""",{"id":int(edit_id)}) if edit_id else pd.DataFrame()
     for ix,row in old_items.iterrows():
-        if f"ord_sku_{ix}" not in st.session_state: st.session_state[f"ord_sku_{ix}"]=str(row.particulars)
-        if f"ord_rate_{ix}" not in st.session_state: st.session_state[f"ord_rate_{ix}"]=float(row.piece_rate)
+        # Always use Series.get() here. q() normalizes SQL aliases such as
+        # discount -> Discount on PostgreSQL, so attribute-style access is not portable.
+        old_sku = row.get("particulars", row.get("Particulars", ""))
+        old_rate = row.get("piece_rate", row.get("Piece Rate", 0))
+        old_discount = row.get("Discount", row.get("discount", 0))
+        if f"ord_sku_{ix}" not in st.session_state:
+            st.session_state[f"ord_sku_{ix}"]=str(old_sku or "")
+        if f"ord_rate_{ix}" not in st.session_state:
+            st.session_state[f"ord_rate_{ix}"]=float(old_rate or 0)
         if f"ord_disc_{ix}" not in st.session_state:
-            # q() normalizes PostgreSQL result aliases (discount -> Discount).
-            st.session_state[f"ord_disc_{ix}"]=float(row.get("Discount", row.get("discount", 0)) or 0)
+            st.session_state[f"ord_disc_{ix}"]=float(old_discount or 0)
         sz=q("""SELECT s.size_code,
             CASE WHEN s.ordered_qty
               - COALESCE((SELECT SUM(d.qty) FROM order_dispatches d WHERE d.order_size_id=s.id),0)
