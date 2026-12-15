@@ -1,41 +1,24 @@
-SHUBHVASTRA ORDER MANAGEMENT SYSTEM — COMPLETE SOURCE PACKAGE
-Build: 2026.12.15-v11-series-safe
+SHUBHVASTRA ORDER MANAGEMENT SYSTEM - V13
 
-આ ZIP માં સંપૂર્ણ source code અને જરૂરી assets સામેલ છે.
+આ ZIP માં સંપૂર્ણ Streamlit app source, requirements, logos અને configuration છે.
 
-ફાઇલોમાં સામેલ:
-- app.py: મુખ્ય Streamlit application
-- requirements.txt: Python packages
-- static/: Shubhvastra અને Trishiv logos
-- .streamlit/config.toml: Streamlit configuration
-- run_windows.bat: Windows પર local run કરવા માટે
+V13 ફેરફાર:
+- Backup & Restore માંથી અનાવશ્યક restore info text દૂર કર્યું.
+- અલગ Current Backup (.db) વિભાગ અને તેનું download control દૂર કર્યું.
+- Automatic Server Backup (.db) ઉમેર્યું: app process ચાલતું હોય ત્યારે દર 1 કલાકે server folder માં snapshot બનાવે છે.
+- Backup ની છેલ્લી તારીખ/સમય (IST), server path અને filename Backup & Restore પેજ પર દેખાય છે.
+- 30 દિવસથી જૂના auto-backup files સાફ થાય છે.
 
-મહત્વપૂર્ણ સુધારો:
-- Edit Order માં PostgreSQL result column Discount નામે આવે ત્યારે Series attribute access થી થતી AttributeError દૂર કરવા old order SKU, rate અને discount માટે safe Series.get() વપરાય છે.
-- Edit Order માં old discount read કરતી બીજી જગ્યા પણ safe get() વાપરે છે.
-- અગાઉના Order List inline edit, Delete confirmation અને dispatched order protection, user deletion safeguards, current DB backup download અને query performance સુધારા જાળવ્યા છે.
+DEPLOY / SERVER STORAGE અંગે મહત્વપૂર્ણ નોંધ:
+Automatic backup server ના filesystem માં લખાય છે. Render પર સામાન્ય filesystem redeploy/restart પછી ટકી રહે તેની ખાતરી નથી. Persistent backup માટે Render Dashboard માં service સાથે Persistent Disk જોડો અને Mount Path /var/data રાખો. ત્યારબાદ app માં આ folder આપમેળે પસંદ થશે. અથવા BACKUP_DIR environment variable માં persistent folder path આપો.
 
-LOCAL RUN:
-1. Python 3.11 અથવા વધુ નવું version install કરો.
-2. ZIP extract કરો.
-3. આ folder માં Terminal / Command Prompt ખોલો.
-4. ચલાવો: pip install -r requirements.txt
-5. ચલાવો: streamlit run app.py
+જો Persistent Disk જોડેલ ન હોય તો app folder ની backups/ directory વપરાશે; UI માં warning દેખાશે. Background backup worker app server process ચાલે ત્યારે જ કામ કરે છે.
 
-RENDER DEPLOY:
-- GitHub repository માં આ ZIP extract કર્યા પછીની અંદરની files upload/commit કરો.
-- Root directory માં app.py અને requirements.txt હોવા જોઈએ.
-- Build command: pip install -r requirements.txt
-- Start command: streamlit run app.py --server.port $PORT --server.address 0.0.0.0
-- Render Environment માં DATABASE_URL PostgreSQL connection string સેટ કરો.
-- જૂની app.py ને નવી app.py થી replace કરીને commit/push કર્યા પછી Render deploy complete થાય ત્યાં સુધી રાહ જુઓ.
+સ્થાપન:
+1. ZIP extract કરો.
+2. GitHub repository માં app.py અને સાથેની જરૂરી files update કરો.
+3. Commit / Push કરો અને Render માં Deploy Latest Commit કરો.
+4. Render Persistent Disk mount path /var/data configure કરો.
+5. Login કરીને Utilities > Backup & Restore ખોલો. Automatic Server Backup વિભાગમાં path અને છેલ્લો backup time તપાસો.
 
-DEPLOY VERIFY:
-- Render Logs માં આ build string શોધો: 2026.12.15-v11-series-safe
-- આ string દેખાતી ન હોય તો નવો app.py deploy થયો નથી.
-- Edit Order ફરી test કરો.
-
-નોંધ:
-- આ package source-level compile અને static checks પાસ કરે છે. Live Render/PostgreSQL credentials અને production database સામે end-to-end test અહીંથી કરવામાં આવ્યો નથી.
-- DATABASE_URL અથવા password આ ZIP માં સામેલ નથી. તેને Render Environment માં જ સુરક્ષિત રીતે સેટ કરો.
-- Production deploy પહેલાં database backup લો.
+Python syntax compile ચકાસેલું છે. Live Render/PostgreSQL પર end-to-end test આ build માં કરવામાં આવેલ નથી.

@@ -1,4 +1,4 @@
-import os, io, csv, json, hashlib, base64
+import os, io, csv, json, hashlib, base64, threading, time
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 from pathlib import Path
@@ -15,7 +15,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image as PDFImage
 
 APP_BUILD = "2026.12.15-v11-series-safe"
-APP_BUILD_VERSION = "2026.12.15-v12-orderlist-edit-delete-fix"
+APP_BUILD_VERSION = "2026.12.15-v13-hourly-server-backup"
 BASE = Path(__file__).resolve().parent
 SIZES = ["M", "L", "XL", "XXL"]
 REFERENCES = ["AGENT", "DIRECT", "CHAIN STORE", "EXPORTER"]
@@ -2431,6 +2431,162 @@ def make_sqlite_database_backup():
     return buff.getvalue()
 
 
+
+# ------------------------------------------------------------------
+# AUTOMATIC HOURLY SERVER BACKUP (.db)
+# ------------------------------------------------------------------
+_BACKUP_THREAD_STARTED = False
+_BACKUP_THREAD_LOCK = threading.Lock()
+_BACKUP_INTERVAL_SECONDS = 60 * 60
+_BACKUP_RETENTION_DAYS = 30
+
+
+def server_backup_directory():
+    """Choose an explicit BACKUP_DIR, otherwise Render persistent disk, else app folder."""
+    configured = os.getenv("BACKUP_DIR", "").strip()
+    if configured:
+        return Path(configured).expanduser().resolve()
+    render_disk = Path("/var/data")
+    if render_disk.exists() and render_disk.is_dir():
+        return (render_disk / "shubhvastra_backups").resolve()
+    return (BASE / "backups").resolve()
+
+
+def _backup_manifest_path(directory):
+    return directory / "backup_manifest.json"
+
+
+def _read_backup_manifest(directory):
+    path = _backup_manifest_path(directory)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def create_hourly_server_backup():
+    """Write a portable .db snapshot to the configured server backup folder."""
+    directory = server_backup_directory()
+    directory.mkdir(parents=True, exist_ok=True)
+    snapshot = make_sqlite_database_backup()
+    now = datetime.now(ZoneInfo("Asia/Kolkata"))
+    filename = f"shubhvastra_auto_backup_{now.strftime('%Y%m%d_%H%M%S')}.db"
+    destination = directory / filename
+    temp_destination = directory / (filename + ".tmp")
+    temp_destination.write_bytes(snapshot)
+    temp_destination.replace(destination)
+
+    manifest = _read_backup_manifest(directory)
+    history = manifest.get("history", [])
+    if not isinstance(history, list):
+        history = []
+    history.insert(0, {
+        "filename": filename,
+        "path": str(destination),
+        "created_at": now.isoformat(timespec="seconds"),
+        "size_bytes": len(snapshot),
+        "database_engine": engine.dialect.name,
+    })
+    # Keep metadata compact and retain at least the most recent 30 days.
+    cutoff = now.timestamp() - (_BACKUP_RETENTION_DAYS * 86400)
+    retained = []
+    for item in history:
+        try:
+            stamp = datetime.fromisoformat(item.get("created_at", "")).timestamp()
+        except Exception:
+            stamp = now.timestamp()
+        if stamp >= cutoff or len(retained) < 2:
+            retained.append(item)
+    manifest_data = {
+        "last_backup_at": now.isoformat(timespec="seconds"),
+        "last_backup_path": str(destination),
+        "backup_interval_seconds": _BACKUP_INTERVAL_SECONDS,
+        "history": retained[:1000],
+    }
+    _backup_manifest_path(directory).write_text(
+        json.dumps(manifest_data, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    # Remove expired .db snapshots only; never touch unrelated files.
+    for old in directory.glob("shubhvastra_auto_backup_*.db"):
+        if old == destination:
+            continue
+        try:
+            if old.stat().st_mtime < cutoff:
+                old.unlink()
+        except OSError:
+            pass
+    return manifest_data
+
+
+def _hourly_backup_worker():
+    """Background worker: create a backup immediately, then every hour."""
+    while True:
+        try:
+            directory = server_backup_directory()
+            manifest = _read_backup_manifest(directory) if directory.exists() else {}
+            last = manifest.get("last_backup_at")
+            due = True
+            if last:
+                try:
+                    last_dt = datetime.fromisoformat(last)
+                    if last_dt.tzinfo is None:
+                        last_dt = last_dt.replace(tzinfo=ZoneInfo("Asia/Kolkata"))
+                    due = (datetime.now(ZoneInfo("Asia/Kolkata")) - last_dt).total_seconds() >= _BACKUP_INTERVAL_SECONDS
+                except Exception:
+                    due = True
+            if due:
+                create_hourly_server_backup()
+        except Exception as exc:
+            # Persist a readable error record where possible; app continues running.
+            try:
+                directory = server_backup_directory()
+                directory.mkdir(parents=True, exist_ok=True)
+                error_info = {
+                    "last_error_at": datetime.now(ZoneInfo("Asia/Kolkata")).isoformat(timespec="seconds"),
+                    "last_error": str(exc),
+                }
+                (directory / "backup_error.json").write_text(
+                    json.dumps(error_info, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+            except Exception:
+                pass
+        time.sleep(60)
+
+
+def start_hourly_server_backup():
+    """Start one daemon worker per app process."""
+    global _BACKUP_THREAD_STARTED
+    with _BACKUP_THREAD_LOCK:
+        if _BACKUP_THREAD_STARTED:
+            return
+        worker = threading.Thread(
+            target=_hourly_backup_worker,
+            name="shubhvastra-hourly-backup",
+            daemon=True,
+        )
+        worker.start()
+        _BACKUP_THREAD_STARTED = True
+
+
+def get_server_backup_status():
+    directory = server_backup_directory()
+    manifest = _read_backup_manifest(directory) if directory.exists() else {}
+    latest = manifest.get("history", [])
+    latest_item = latest[0] if isinstance(latest, list) and latest else None
+    error = None
+    error_path = directory / "backup_error.json"
+    if error_path.exists():
+        try:
+            error = json.loads(error_path.read_text(encoding="utf-8"))
+        except Exception:
+            error = {"last_error": "Backup error log વાંચી શકાયો નથી."}
+    return directory, latest_item, error
+
+
+# Start automatic backup service once when this app process starts.
+start_hourly_server_backup()
+
 def make_party_master_csv():
     """Export the latest Party Master rows with their linked Agent names."""
     frame = q("""SELECT p.id AS Party_ID, p.party_name AS Party_Name,
@@ -2731,32 +2887,28 @@ def page_backup_restore():
     restore_notice = st.session_state.pop("restore_success_notice", None)
     if restore_notice:
         st.success(restore_notice)
-    st.info("તમારો સંપૂર્ણ app data backup ZIP માં download કરો. Restore દરમિયાન parent mapping ન મળતા records delete કે ખોટી રીતે link નહીં થાય; તેઓ restore_recovery_records table માં મૂળ JSON સાથે સાચવાશે.")
+    st.subheader("Automatic Server Backup (.db)")
+    backup_dir, latest_backup, backup_error = get_server_backup_status()
+    st.write("**Automatic backup frequency:** દર 1 કલાકે")
+    st.write(f"**Server backup folder path:** `{backup_dir}`")
+    st.write(f"**Latest backup date & time (IST):** {latest_backup.get('created_at') if latest_backup else 'હજુ backup બન્યું નથી'}")
+    st.write(f"**Latest backup file:** `{latest_backup.get('path') if latest_backup else 'Not available'}`")
+    if latest_backup:
+        st.success("Automatic server backup કાર્યરત છે.")
+    elif backup_error:
+        st.error(f"Automatic backup error: {backup_error.get('last_error', 'Unknown error')}")
+    else:
+        st.info("પ્રથમ automatic backup તૈયાર થઈ રહ્યું છે. થોડા સમય પછી આ વિભાગમાં path અને time દેખાશે.")
+    if str(backup_dir).startswith(str(BASE)):
+        st.warning("આ backup app server ના local folder માં છે. Render પર persistent storage માટે Disk mount path `/var/data` અથવા `BACKUP_DIR` environment variable configure કરો; નહિંતર redeploy/restart પછી local backup ખોવાઈ શકે છે.")
+    st.caption("જૂના automatic backup files 30 દિવસ પછી આપમેળે સાફ થશે.")
+    st.divider()
     st.subheader("Database Status")
     st.write(f"Database engine: **{engine.dialect.name}**")
     st.write(f"Database URL configured: **{'Yes' if db_url() else 'No — local SQLite mode'}**")
     if engine.dialect.name=="sqlite":
         st.warning("Local SQLite mode છે. Streamlit Cloud પર permanent/shared data માટે managed PostgreSQL અને DATABASE_URL configure કરવું જરૂરી છે.")
     st.divider()
-    st.subheader("Current Backup (.db)")
-    st.caption("હાલના PostgreSQL/SQLite data નો નવીનતમ snapshot .db ફાઇલ તરીકે તમારા computerમાં Download કરો.")
-    if st.button("Create Current Backup", type="primary", key="create_current_db_backup"):
-        try:
-            snapshot = make_sqlite_database_backup()
-            st.session_state["current_db_backup_bytes"] = snapshot
-            st.session_state["current_db_backup_filename"] = f"shubhvastra_current_backup_{date.today().isoformat()}.db"
-            st.success("Current Backup તૈયાર છે. હવે નીચે Download કરો.")
-        except Exception as backup_error:
-            st.error(f"Current Backup બનાવી શકાયો નથી: {backup_error}")
-    if st.session_state.get("current_db_backup_bytes"):
-        st.download_button(
-            "⬇️ Download Current Backup (.db)",
-            data=st.session_state["current_db_backup_bytes"],
-            file_name=st.session_state.get("current_db_backup_filename", "shubhvastra_current_backup.db"),
-            mime="application/vnd.sqlite3",
-            key="download_current_db_backup",
-            use_container_width=True
-        )
     st.divider()
     st.subheader("1. Full Backup Download")
     st.write("Full Backup ZIP માં 1) Full Restore JSON, 2) Database File (.db), અને 3) Party Master ની latest Export Parties CSV — ત્રણેય files સામેલ છે. Full Restore JSON માં Party, Agent, SKU, Orders, Pending, Dispatched, History, Cancelled અને User Access data સામેલ છે.")
