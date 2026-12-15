@@ -14,8 +14,8 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image as PDFImage
 
-APP_BUILD = "2026.12.15-v11-series-safe"
-APP_BUILD_VERSION = "2026.12.15-v13-hourly-server-backup"
+APP_BUILD = "2026.12.15-v14-performance-optimization"
+APP_BUILD_VERSION = "2026.12.15-v14-performance-optimization"
 BASE = Path(__file__).resolve().parent
 SIZES = ["M", "L", "XL", "XXL"]
 REFERENCES = ["AGENT", "DIRECT", "CHAIN STORE", "EXPORTER"]
@@ -438,7 +438,9 @@ def table(sql, params=None, key=None):
     st.dataframe(df, use_container_width=True, hide_index=True, key=key)
     return df
 
+@st.cache_data(ttl=10, show_spinner=False)
 def get_parties(): return q("SELECT p.id,p.party_name,p.phone_number,p.address,p.city,p.state,p.gst_number,p.reference,p.transport_details,p.transport_gst_number,p.agent_id,COALESCE(a.agent_name,'') agent_name FROM parties p LEFT JOIN agents a ON a.id=p.agent_id ORDER BY p.party_name")
+@st.cache_data(ttl=10, show_spinner=False)
 def get_skus(): return q("SELECT id,sku_number,sku_under,sale_rate FROM sku_master ORDER BY sku_number")
 def get_order_no(): return int(one("SELECT COALESCE(MAX(order_no),2100)+1 AS n FROM orders")["n"])
 def get_dispatch_total(size_id): return int(one("SELECT COALESCE(SUM(qty),0) AS n FROM order_dispatches WHERE order_size_id=:id", {"id":int(size_id)})["n"])
@@ -564,6 +566,7 @@ def page_agent_portal(view="dashboard"):
     else: st.dataframe(df, use_container_width=True, hide_index=True)
     st.download_button("Download PDF", pending_report_pdf_bytes(title, df), file_name=filename, mime="application/pdf", key=f"agent_portal_{view}_pdf", use_container_width=True)
 
+@st.cache_data(ttl=20, show_spinner=False)
 def _dashboard_performance_data():
     """One normalized row per ordered size; cancellations are excluded from pending."""
     data=q("""SELECT o.order_date AS order_date,
@@ -1356,6 +1359,17 @@ def page_orders():
     st.title("Order List")
     with st.container(key="order_list_mobile_scope"):
         search=st.text_input("Search Order Number / Party", key="order_history_search", placeholder="Type order number or party name…")
+        page_size = 25
+        total_result = one("""SELECT COUNT(*) AS n FROM orders o JOIN parties p ON p.id=o.party_id
+            WHERE (:s='' OR CAST(o.order_no AS VARCHAR) LIKE :likeq OR LOWER(p.party_name) LIKE LOWER(:likeq))""",
+            {"s": search.strip(), "likeq": f"%{search.strip()}%"})
+        total_orders = int((total_result or {}).get("n", 0) or 0)
+        total_pages = max(1, (total_orders + page_size - 1) // page_size)
+        saved_page = int(st.session_state.get("order_list_page_number", 1) or 1)
+        st.session_state["order_list_page_number"] = min(max(saved_page, 1), total_pages)
+        page_number = st.number_input("Page", min_value=1, max_value=total_pages,
+                                      step=1, key="order_list_page_number")
+        st.caption(f"કુલ {total_orders} orders · Page {int(page_number)} / {total_pages} · દરેક પેજમાં {page_size} orders")
         df=q("""SELECT o.id AS "ID",o.order_no AS "Order Number",o.order_date AS "Order Date",
                  p.party_name AS "Party Name",
                  COALESCE(SUM(CASE WHEN o.cancelled=0 AND s.cancelled=0 THEN (CASE WHEN s.ordered_qty
@@ -1376,11 +1390,10 @@ def page_orders():
                  LEFT JOIN order_items i ON i.order_id=o.id LEFT JOIN order_item_sizes s ON s.order_item_id=i.id
                  WHERE (:s='' OR CAST(o.order_no AS VARCHAR) LIKE :likeq OR LOWER(p.party_name) LIKE LOWER(:likeq))
                  GROUP BY o.id,o.order_no,o.order_date,p.party_name,a.agent_name,o.cancelled
-                 ORDER BY o.order_no DESC LIMIT 1000""",{"s":search.strip(),"likeq":f"%{search.strip()}%"})
+                 ORDER BY o.order_no DESC LIMIT :page_size OFFSET :page_offset""",{"s":search.strip(),"likeq":f"%{search.strip()}%","page_size":page_size,"page_offset":(int(page_number)-1)*page_size})
         if df.empty:
             st.info("કોઈ Order મળ્યો નથી." if search.strip() else "હજુ કોઈ Order નથી.")
             return
-        st.caption(f"કુલ {len(df)} orders")
         h=st.columns([1.0,1.1,1.8,.65,.65,1.0,1.25,.75,.95,.85])
         for c, label in zip(h,["Order No.","Order Date","Party Name","Qty","Pending","Amount","Agent Name","Edit","PDF","Delete"]):
             c.markdown(f'<div class="order-list-header"><b>{label}</b></div>',unsafe_allow_html=True)
@@ -2913,21 +2926,44 @@ def page_backup_restore():
     st.subheader("1. Full Backup Download")
     st.write("Full Backup ZIP માં 1) Full Restore JSON, 2) Database File (.db), અને 3) Party Master ની latest Export Parties CSV — ત્રણેય files સામેલ છે. Full Restore JSON માં Party, Agent, SKU, Orders, Pending, Dispatched, History, Cancelled અને User Access data સામેલ છે.")
     st.info("Restore કર્યા પછી જૂના backup માં જે user accounts, roles અને login credentials હતા તે જ પાછા આવશે. Password સુરક્ષિત hash સ્વરૂપે સાચવાય છે; ZIP માં plaintext password રાખવામાં આવતો નથી, પરંતુ restore પછી એ જ password થી login થઈ શકશે.")
-    try:
-        backup_bytes = make_full_backup()
-        st.download_button("⬇️ Download Full Backup ZIP (JSON + .db + Parties CSV)", backup_bytes,
-                           file_name=f"shubhvastra_backup_{date.today().isoformat()}.zip",
-                           mime="application/zip", type="primary", use_container_width=False)
-        sqlite_bytes = make_sqlite_database_backup()
-        st.download_button("⬇️ Download Database File (.db)", sqlite_bytes,
-                           file_name=f"shubhvastra_database_{date.today().isoformat()}.db",
-                           mime="application/vnd.sqlite3", use_container_width=False)
-        party_csv_bytes = make_party_master_csv()
-        st.download_button("⬇️ Download Export Parties CSV", party_csv_bytes,
-                           file_name=f"export_parties_{date.today().isoformat()}.csv",
-                           mime="text/csv", use_container_width=False)
-    except Exception as e:
-        st.error(f"Backup બનાવવામાં સમસ્યા: {e}")
+    # Do not rebuild large backup artifacts on every Streamlit rerun.
+    # Generate only after the admin explicitly requests a download.
+    backup_col, db_col, csv_col = st.columns(3)
+    with backup_col:
+        if st.button("Prepare Full Backup ZIP", key="prepare_full_backup_zip", use_container_width=True):
+            try:
+                with st.spinner("Full Backup ZIP તૈયાર થઈ રહી છે..."):
+                    st.session_state["prepared_full_backup_zip"] = make_full_backup()
+                st.success("Full Backup ZIP તૈયાર છે. હવે Download બટન દબાવો.")
+            except Exception as e:
+                st.error(f"Backup બનાવવામાં સમસ્યા: {e}")
+        if st.session_state.get("prepared_full_backup_zip"):
+            st.download_button("⬇️ Download Full Backup ZIP", st.session_state["prepared_full_backup_zip"],
+                file_name=f"shubhvastra_backup_{date.today().isoformat()}.zip", mime="application/zip",
+                key="download_prepared_full_backup_zip", use_container_width=True)
+    with db_col:
+        if st.button("Prepare Database (.db)", key="prepare_manual_db_backup", use_container_width=True):
+            try:
+                with st.spinner("Database snapshot તૈયાર થઈ રહ્યો છે..."):
+                    st.session_state["prepared_manual_db_backup"] = make_sqlite_database_backup()
+                st.success("Database snapshot તૈયાર છે.")
+            except Exception as e:
+                st.error(f"Database backup બનાવવામાં સમસ્યા: {e}")
+        if st.session_state.get("prepared_manual_db_backup"):
+            st.download_button("⬇️ Download Database (.db)", st.session_state["prepared_manual_db_backup"],
+                file_name=f"shubhvastra_database_{date.today().isoformat()}.db", mime="application/vnd.sqlite3",
+                key="download_prepared_manual_db_backup", use_container_width=True)
+    with csv_col:
+        if st.button("Prepare Parties CSV", key="prepare_parties_csv", use_container_width=True):
+            try:
+                st.session_state["prepared_parties_csv"] = make_party_master_csv()
+                st.success("Parties CSV તૈયાર છે.")
+            except Exception as e:
+                st.error(f"CSV બનાવવામાં સમસ્યા: {e}")
+        if st.session_state.get("prepared_parties_csv"):
+            st.download_button("⬇️ Download Parties CSV", st.session_state["prepared_parties_csv"],
+                file_name=f"export_parties_{date.today().isoformat()}.csv", mime="text/csv",
+                key="download_prepared_parties_csv", use_container_width=True)
     st.divider()
     st.subheader("2. Restore / Upload Previous Backup")
     st.warning("Restore કરવાથી uploaded backup માંથી હાલના database માં ન હોય તેવા records જ ઉમેરાશે. હાલના records delete કે overwrite નહીં થાય. Duplicate primary/unique key records ફરી ઉમેરાશે નહીં.")
@@ -2936,6 +2972,7 @@ def page_backup_restore():
     if st.button("Restore Uploaded Backup", type="primary", disabled=(uploaded_backup is None or not confirm_restore)):
         try:
             counts = restore_full_backup(uploaded_backup.getvalue(), uploaded_backup.name)
+            get_parties.clear(); get_skus.clear(); _dashboard_performance_data.clear()
             st.session_state["restore_success_notice"] = (
                 "Backup Restore પૂર્ણ થયું. ઉમેરાયેલા records: " +
                 " · ".join(f"{name}: {count}" for name, count in counts.items() if name != "recovery_records_saved") +
