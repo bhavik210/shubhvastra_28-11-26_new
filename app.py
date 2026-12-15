@@ -2008,7 +2008,7 @@ def page_reports():
         COALESCE(SUM((SELECT COALESCE(SUM(d.qty),0) FROM order_dispatches d WHERE d.order_size_id=s.id)),0) AS "Dispatched Qty",
         COALESCE(SUM((SELECT COALESCE(SUM(d.qty),0) FROM order_dispatches d WHERE d.order_size_id=s.id)*i.piece_rate*(1-COALESCE(i.discount,0)/100.0)),0) AS "Dispatched Amount"
         FROM parties p JOIN orders o ON o.party_id=p.id JOIN order_items i ON i.order_id=o.id JOIN order_item_sizes s ON s.order_item_id=i.id
-        WHERE o.cancelled=0 GROUP BY p.id,p.party_name,p.city,p.phone_number ORDER BY p.party_name COLLATE NOCASE""")
+        WHERE o.cancelled=0 GROUP BY p.id,p.party_name,p.city,p.phone_number ORDER BY LOWER(p.party_name)""")
     if search.strip() and not parties.empty:
         mask=parties[["Party Name","City","Phone Number"]].fillna("").astype(str).apply(lambda c:c.str.contains(search.strip(),case=False,regex=False)).any(axis=1)
         parties=parties[mask].reset_index(drop=True)
@@ -2056,12 +2056,12 @@ def page_users():
     """Admin-only user access management. Passwords are stored as secure hashes."""
     st.subheader("User Access Management")
     st.caption("Username, Role, Agent Name અને Password અહીંથી manage કરો. સુરક્ષા માટે હાલનો password વાંચી શકાતો નથી; Admin નવો password reset કરી શકે છે.")
-    agents = q("SELECT id, agent_name FROM agents ORDER BY agent_name COLLATE NOCASE")
+    agents = q("SELECT id, agent_name FROM agents ORDER BY LOWER(agent_name)")
     agent_labels = {int(r["id"]): str(r["agent_name"]) for _, r in agents.iterrows()} if not agents.empty else {}
 
     users = q("""SELECT u.id,u.username,u.role,u.active,u.agent_id,a.agent_name
                  FROM users u LEFT JOIN agents a ON a.id=u.agent_id
-                 ORDER BY u.username COLLATE NOCASE""")
+                 ORDER BY LOWER(u.username)""")
     if not users.empty:
         display = users[["username","role","active","agent_name"]].copy()
         display.columns = ["User Name","Role","Active","Agent Name"]
@@ -2106,7 +2106,7 @@ def page_users():
 
     st.divider()
     st.markdown("#### Edit User / Reset Password")
-    users = q("SELECT id,username,role,active,agent_id FROM users ORDER BY username COLLATE NOCASE")
+    users = q("SELECT id,username,role,active,agent_id FROM users ORDER BY LOWER(username)")
     if users.empty:
         return
     user_ids = [int(x) for x in users["id"].tolist()]
@@ -2246,9 +2246,11 @@ def make_full_backup():
 # SAFE DATABASE RESTORE (SQLite backup -> SQLite or PostgreSQL)
 # ------------------------------------------------------------------
 def restore_full_backup(uploaded_bytes, uploaded_name):
-    """Restore a verified SQLite .db backup (or ZIP containing one) atomically.
+    """Safely merge a SQLite backup into the live database.
 
-    The uploaded file is read-only. It is never edited or rewritten.
+    Parent IDs are remapped when a live row already occupies the source ID.
+    Foreign-key values are rewritten through those mappings before child rows
+    are inserted. Existing live rows are never deleted or overwritten.
     """
     import sqlite3
     import tempfile
@@ -2265,7 +2267,6 @@ def restore_full_backup(uploaded_bytes, uploaded_name):
                               if n.lower().endswith((".db", ".sqlite", ".sqlite3"))]
                 if not candidates:
                     raise ValueError("ZIP માં restore કરવા માટે .db/.sqlite file મળી નથી.")
-                # Prefer the named Shubhvastra database snapshot.
                 candidates.sort(key=lambda n: ("shubhvastra_database" not in n.lower(),
                                                "database" not in n.lower(), n))
                 db_bytes = archive.read(candidates[0])
@@ -2277,7 +2278,6 @@ def restore_full_backup(uploaded_bytes, uploaded_name):
     if not db_bytes:
         raise ValueError("Uploaded database file ખાલી છે.")
 
-    # Open a temporary copy; the user's uploaded backup remains untouched.
     with tempfile.NamedTemporaryFile(suffix=".db") as tmp:
         tmp.write(db_bytes)
         tmp.flush()
@@ -2294,15 +2294,11 @@ def restore_full_backup(uploaded_bytes, uploaded_name):
             missing = required - source_tables
             if missing:
                 raise ValueError("Backup માં જરૂરી tables ગાયબ છે: " + ", ".join(sorted(missing)))
-            # Include every application table in the uploaded snapshot, including
-            # future modules/tables, while keeping known parent-child order stable.
+
             preferred_order = ["agents", "parties", "sku_master", "orders", "order_items",
                                "order_item_sizes", "order_dispatches", "order_size_cancellations", "users"]
             table_order = preferred_order + sorted(source_tables - set(preferred_order))
-
-            # Read and validate every row before touching the live database.
-            payload = {}
-            source_columns = {}
+            payload, source_columns = {}, {}
             for table in table_order:
                 cols = [r[1] for r in source.execute(f'PRAGMA table_info("{table}")')]
                 source_columns[table] = cols
@@ -2316,8 +2312,7 @@ def restore_full_backup(uploaded_bytes, uploaded_name):
     if missing_live:
         raise RuntimeError("Live database schema માં backup ની આ tables નથી: " + ", ".join(sorted(missing_live)))
 
-    # Validate schema compatibility and prepare values based on destination SQL types.
-    live_columns = {}
+    live_columns, primary_keys, foreign_keys, unique_keys = {}, {}, {}, {}
     for table in table_order:
         cols = inspector.get_columns(table)
         live_columns[table] = {c["name"]: str(c["type"]).upper() for c in cols}
@@ -2326,10 +2321,26 @@ def restore_full_backup(uploaded_bytes, uploaded_name):
             raise ValueError(f"{table} table માં backup ના અજાણ્યા columns છે: {', '.join(sorted(unknown))}")
         missing_required = [c["name"] for c in cols
                             if c.get("nullable") is False and c.get("default") is None
-                            and c["name"] not in source_columns[table]
-                            and c["name"] != "id"]
+                            and c["name"] not in source_columns[table] and c["name"] != "id"]
         if missing_required:
             raise ValueError(f"{table} table માટે backup માં જરૂરી columns નથી: {', '.join(missing_required)}")
+        pk = inspector.get_pk_constraint(table).get("constrained_columns") or []
+        primary_keys[table] = pk
+        fks = []
+        for fk in inspector.get_foreign_keys(table):
+            if fk.get("constrained_columns") and fk.get("referred_table") and fk.get("referred_columns"):
+                fks.append((fk["constrained_columns"], fk["referred_table"], fk["referred_columns"]))
+        foreign_keys[table] = fks
+        uks = []
+        for item in inspector.get_unique_constraints(table):
+            key = item.get("column_names") or []
+            if key:
+                uks.append(key)
+        for item in inspector.get_indexes(table):
+            key = item.get("column_names") or []
+            if item.get("unique") and key:
+                uks.append(key)
+        unique_keys[table] = uks
 
     def convert_value(value, type_name):
         if value is None:
@@ -2345,34 +2356,95 @@ def restore_full_backup(uploaded_bytes, uploaded_name):
             return _date.fromisoformat(str(value)[:10])
         return value
 
-    # Incremental merge: keep every existing live row and add only rows whose
-    # primary/unique keys are not already present. No DELETE/REPLACE is performed.
+    def find_matching_row(conn, table, row, keys):
+        """Find a row by a primary/unique key, using NULL-safe comparisons."""
+        if not keys or any(k not in row for k in keys):
+            return None
+        clauses, params = [], {}
+        for i, key in enumerate(keys):
+            clauses.append(f'("{key}" = :k{i} OR ("{key}" IS NULL AND :k{i} IS NULL))')
+            params[f"k{i}"] = row[key]
+        return conn.execute(text(
+            f'SELECT * FROM "{table}" WHERE ' + " AND ".join(clauses) + " LIMIT 1"), params
+        ).mappings().first()
+
     counts = {}
+    id_maps = {table: {} for table in table_order}
     with engine.begin() as conn:
         for table in table_order:
             cols = source_columns[table]
             inserted = 0
-            if cols and payload[table]:
-                names = ", ".join(f'"{c}"' for c in cols)
-                binds = ", ".join(f":v{i}" for i in range(len(cols)))
-                prefix = "INSERT OR IGNORE" if engine.dialect.name == "sqlite" else "INSERT"
-                suffix = "" if engine.dialect.name == "sqlite" else " ON CONFLICT DO NOTHING"
-                stmt = text(f'{prefix} INTO "{table}" ({names}) VALUES ({binds}){suffix}')
-                for row in payload[table]:
-                    values = {f"v{i}": convert_value(row.get(col), live_columns[table][col])
-                              for i, col in enumerate(cols)}
-                    result = conn.execute(stmt, values)
-                    if result.rowcount and result.rowcount > 0:
-                        inserted += 1
+            pk_cols = primary_keys[table]
+            id_col = "id" if "id" in cols and "id" in live_columns[table] else None
+
+            for source_row in payload[table]:
+                row = {col: convert_value(source_row.get(col), live_columns[table][col]) for col in cols}
+
+                # Rewrite each foreign key to the destination parent's actual ID.
+                for child_cols, parent_table, parent_cols in foreign_keys[table]:
+                    for child_col, parent_col in zip(child_cols, parent_cols):
+                        old_parent_id = row.get(child_col)
+                        if old_parent_id is not None and parent_col == "id":
+                            row[child_col] = id_maps.get(parent_table, {}).get(old_parent_id, old_parent_id)
+
+                source_id = source_row.get(id_col) if id_col else None
+                existing = None
+
+                # Re-running the same backup is idempotent: first look for an
+                # exact row (excluding its generated primary key).
+                exact_keys = [c for c in cols if c != id_col]
+                if exact_keys:
+                    existing = find_matching_row(conn, table, row, exact_keys)
+
+                # Otherwise try the original primary key, then declared unique keys.
+                if existing is None and pk_cols:
+                    existing = find_matching_row(conn, table, row, pk_cols)
+                if existing is None:
+                    for uk in unique_keys[table]:
+                        existing = find_matching_row(conn, table, row, uk)
+                        if existing is not None:
+                            break
+
+                if existing is not None:
+                    if id_col and source_id is not None:
+                        id_maps[table][source_id] = existing[id_col]
+                    continue
+
+                insert_row = dict(row)
+                # Preserve source IDs when free. If occupied by a different
+                # live record, let the destination generate a new ID.
+                if id_col and source_id is not None:
+                    occupied = conn.execute(
+                        text(f'SELECT "{id_col}" FROM "{table}" WHERE "{id_col}"=:old_id'),
+                        {"old_id": source_id}
+                    ).first()
+                    if occupied:
+                        insert_row.pop(id_col, None)
+
+                insert_cols = list(insert_row)
+                names = ", ".join(f'"{c}"' for c in insert_cols)
+                binds = ", ".join(f':v{i}' for i in range(len(insert_cols)))
+                params = {f"v{i}": insert_row[c] for i, c in enumerate(insert_cols)}
+                if id_col:
+                    result = conn.execute(text(
+                        f'INSERT INTO "{table}" ({names}) VALUES ({binds}) RETURNING "{id_col}"'), params)
+                    actual_id = result.scalar_one()
+                    if source_id is not None:
+                        id_maps[table][source_id] = actual_id
+                else:
+                    conn.execute(text(f'INSERT INTO "{table}" ({names}) VALUES ({binds})'), params)
+                inserted += 1
+
             counts[table] = inserted
 
+        # Keep PostgreSQL identity sequences ahead of all restored IDs.
         if engine.dialect.name == "postgresql":
             for table in table_order:
                 if "id" in live_columns[table]:
                     conn.execute(text(
-                        "SELECT setval(pg_get_serial_sequence(:table_name, 'id'), "
-                        "GREATEST(COALESCE((SELECT MAX(id) FROM " + table + "),1),1), "
-                        "EXISTS (SELECT 1 FROM " + table + "))"
+                        f"SELECT setval(pg_get_serial_sequence(:table_name, 'id'), "
+                        f"GREATEST(COALESCE((SELECT MAX(id) FROM \"{table}\"),1),1), "
+                        f"EXISTS (SELECT 1 FROM \"{table}\"))"
                     ), {"table_name": table})
 
     return counts
@@ -2434,7 +2506,7 @@ def page_backup_restore():
             st.rerun()
         except Exception as e:
             st.error(f"Restore નિષ્ફળ ગયું: {e}")
-    st.caption("નોંધ: .db/.sqlite/.sqlite3 અથવા app દ્વારા બનાવેલી Full Backup ZIP upload કરો. Restore પહેલાં database integrity અને જરૂરી tables ચકાસવામાં આવે છે. Restore હાલના live records ને backup ના records થી બદલે છે. Uploaded .db અને અલગ Export Parties CSV files માં કોઈ ફેરફાર કરવામાં આવતો નથી. .rar અને CSV restore માટે supported નથી.")
+    st.caption("નોંધ: .db/.sqlite/.sqlite3 અથવા app દ્વારા બનાવેલી Full Backup ZIP upload કરો. Restore પહેલાં database integrity અને જરૂરી tables ચકાસવામાં આવે છે. Restore હાલના live records ને delete કે overwrite કરતું નથી; matching records map કરીને ફક્ત missing records ઉમેરે છે. Uploaded .db અને અલગ Export Parties CSV files માં કોઈ ફેરફાર કરવામાં આવતો નથી. .rar અને CSV restore માટે supported નથી.")
 
 
 # Apply navigation requests before creating the sidebar widget, so buttons can switch pages reliably.
