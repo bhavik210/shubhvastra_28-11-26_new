@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 from pathlib import Path
 import pandas as pd
 import streamlit as st
-from sqlalchemy import create_engine, text, inspect
+from sqlalchemy import create_engine, text, inspect, MetaData, Table, Column, Integer, Text
 from sqlalchemy.engine import Engine
 from werkzeug.security import generate_password_hash, check_password_hash
 from reportlab.lib import colors
@@ -2381,7 +2381,20 @@ def restore_full_backup(uploaded_bytes, uploaded_name):
         ).mappings().first()
 
     counts = {}
+    recovered_count = 0
     id_maps = {table: {} for table in table_order}
+    # Keep source rows that cannot be attached to a verified parent in a separate
+    # recovery table. This preserves the original row data without inventing links.
+    recovery_table = Table(
+        "restore_recovery_records", MetaData(),
+        Column("id", Integer, primary_key=True, autoincrement=True),
+        Column("source_backup", Text, nullable=False),
+        Column("source_table", Text, nullable=False),
+        Column("source_record_id", Text),
+        Column("reason", Text, nullable=False),
+        Column("record_json", Text, nullable=False),
+    )
+    recovery_table.create(bind=engine, checkfirst=True)
     with engine.begin() as conn:
         for table in table_order:
             cols = source_columns[table]
@@ -2392,25 +2405,37 @@ def restore_full_backup(uploaded_bytes, uploaded_name):
             for source_row in payload[table]:
                 row = {col: convert_value(source_row.get(col), live_columns[table][col]) for col in cols}
 
-                # Rewrite each foreign key to the destination parent's actual ID.
+                # Rewrite each foreign key only through a verified parent mapping.
+                # If the source backup itself has orphaned rows, quarantine the full
+                # row rather than guessing a parent, deleting it, or aborting all valid data.
+                missing_parent = None
                 for child_cols, parent_table, parent_cols in foreign_keys[table]:
                     for child_col, parent_col in zip(child_cols, parent_cols):
                         old_parent_id = row.get(child_col)
                         if old_parent_id is not None and parent_col == "id":
                             mapped_parent_id = id_maps.get(parent_table, {}).get(old_parent_id)
                             if mapped_parent_id is None:
-                                # Never fall back to the source ID: it may point to
-                                # a different live row or to no row at all.
-                                raise ValueError(
-                                    f"Restore અટકાવ્યું: table '{table}' ના column "
-                                    f"'{child_col}' માટે source parent ID {old_parent_id} "
-                                    f"નું mapping મળ્યું નથી ('{parent_table}'). "
-                                    "Backup ના parent/child records ચકાસો. કોઈ અધૂરો "
-                                    "restore commit કરવામાં આવ્યો નથી."
-                                )
+                                missing_parent = (child_col, old_parent_id, parent_table)
+                                break
                             row[child_col] = mapped_parent_id
+                    if missing_parent:
+                        break
 
                 source_id = source_row.get(id_col) if id_col else None
+                if missing_parent:
+                    child_col, old_parent_id, parent_table = missing_parent
+                    conn.execute(recovery_table.insert().values(
+                        source_backup=str(uploaded_name or "uploaded backup"),
+                        source_table=table,
+                        source_record_id=None if source_id is None else str(source_id),
+                        reason=(f"Missing parent mapping: {parent_table}.{old_parent_id} "
+                                f"referenced by {table}.{child_col}"),
+                        record_json=json.dumps(source_row, ensure_ascii=False, default=str),
+                    ))
+                    recovered_count += 1
+                    if id_col and source_id is not None:
+                        id_maps[table][source_id] = None
+                    continue
                 existing = None
 
                 # Re-running the same backup is idempotent: first look for an
@@ -2470,6 +2495,7 @@ def restore_full_backup(uploaded_bytes, uploaded_name):
                         f"EXISTS (SELECT 1 FROM \"{table}\"))"
                     ), {"table_name": table})
 
+    counts["recovery_records_saved"] = recovered_count
     return counts
 
 
@@ -2489,7 +2515,7 @@ def page_backup_restore():
     restore_notice = st.session_state.pop("restore_success_notice", None)
     if restore_notice:
         st.success(restore_notice)
-    st.info("તમારો સંપૂર્ણ app data backup ZIP માં download કરો. પછી જરૂર પડે ત્યારે આ ZIP upload કરીને data restore કરી શકો છો.")
+    st.info("તમારો સંપૂર્ણ app data backup ZIP માં download કરો. Restore દરમિયાન parent mapping ન મળતા records delete કે ખોટી રીતે link નહીં થાય; તેઓ restore_recovery_records table માં મૂળ JSON સાથે સાચવાશે.")
     st.subheader("Database Status")
     st.write(f"Database engine: **{engine.dialect.name}**")
     st.write(f"Database URL configured: **{'Yes' if db_url() else 'No — local SQLite mode'}**")
@@ -2523,8 +2549,10 @@ def page_backup_restore():
         try:
             counts = restore_full_backup(uploaded_backup.getvalue(), uploaded_backup.name)
             st.session_state["restore_success_notice"] = (
-                "Backup Restored Successfully! ઉમેરાયેલા નવા records: " +
-                " · ".join(f"{name}: {count}" for name, count in counts.items())
+                "Backup Restore પૂર્ણ થયું. ઉમેરાયેલા records: " +
+                " · ".join(f"{name}: {count}" for name, count in counts.items() if name != "recovery_records_saved") +
+                f". Recovery table માં સુરક્ષિત રાખેલા orphan records: {counts.get('recovery_records_saved', 0)}. "
+                "આ records ને ખોટા Order સાથે જોડવામાં આવ્યા નથી; Admin દ્વારા તપાસ જરૂરી છે."
             )
             st.rerun()
         except Exception as e:
