@@ -566,7 +566,7 @@ def _dashboard_performance_data():
     data=q("""SELECT o.order_date AS order_date,
         s.ordered_qty AS ordered_qty, i.piece_rate AS rate, COALESCE(i.discount,0) AS discount,
         COALESCE((SELECT SUM(d.qty) FROM order_dispatches d WHERE d.order_size_id=s.id),0) AS dispatched_qty,
-        COALESCE((SELECT SUM(c.qty) FROM order_size_cancellations c WHERE c.order_size_id=s.id),0) AS cancelled_qty
+        COALESCE((SELECT SUM(c.qty) FROM order_size_cancellations c WHERE c.order_size_id=s.id),0) AS "cancelled_qty"
         FROM orders o JOIN order_items i ON i.order_id=o.id
         JOIN order_item_sizes s ON s.order_item_id=i.id
         WHERE o.cancelled=0""")
@@ -1373,8 +1373,9 @@ def page_orders():
                 if is_admin() and pending_qty>0 and not int(row["Cancelled"] or 0):
                     if cols[7].button("Edit",key=f"history_edit_{oid}",use_container_width=True):
                         st.session_state["edit_order_id"]=oid
-                        st.session_state["pending_page"]="Utilities"
-                        st.session_state["top_utilities_submenu"]="Order History / Order List"
+                        st.session_state["main_navigation"]="New Order"
+                        st.session_state["top_main_navigation"]="New Order"
+                        st.session_state.pop("top_utilities_submenu",None)
                         st.rerun()
                 else:
                     cols[7].write("—")
@@ -1401,9 +1402,19 @@ def page_orders():
                 if dispatched or has_cancellations:
                     st.error("Dispatch અથવા cancellation history ધરાવતો order delete કરી શકાતો નથી.")
                 else:
-                    run("DELETE FROM order_items WHERE order_id=:id",{"id":int(del_id)})
-                    run("DELETE FROM orders WHERE id=:id",{"id":int(del_id)})
-                    st.session_state.pop("confirm_delete_order_id",None); st.success("Order delete થયો."); st.rerun()
+                    try:
+                        with engine.begin() as conn:
+                            conn.execute(text("""DELETE FROM order_item_sizes
+                                WHERE order_item_id IN (SELECT id FROM order_items WHERE order_id=:id)"""),{"id":int(del_id)})
+                            conn.execute(text("DELETE FROM order_items WHERE order_id=:id"),{"id":int(del_id)})
+                            deleted=conn.execute(text("DELETE FROM orders WHERE id=:id"),{"id":int(del_id)})
+                            if deleted.rowcount != 1:
+                                raise ValueError("Order મળ્યો નથી અથવા પહેલેથી delete થયો છે.")
+                        st.session_state.pop("confirm_delete_order_id",None)
+                        st.success("Order સફળતાપૂર્વક delete થયો.")
+                        st.rerun()
+                    except Exception as delete_error:
+                        st.error(f"Order delete ન થયો: {delete_error}")
             if no.button("Cancel",key="history_cancel_delete"):
                 st.session_state.pop("confirm_delete_order_id",None); st.rerun()
 
@@ -1629,13 +1640,23 @@ def page_dispatch(view='dispatch'):
         df=q("""SELECT o.order_no AS "Order No.",o.order_date AS "Order Date",
            i.particulars AS "SKU Code",s.size_code AS "Size",s.id AS size_id,
            s.ordered_qty AS "Order Qty",o.narration AS Details,
-           COALESCE((SELECT SUM(d.qty) FROM order_dispatches d WHERE d.order_size_id=s.id),0) AS dispatched,
+           COALESCE((SELECT SUM(d.qty) FROM order_dispatches d WHERE d.order_size_id=s.id),0) AS "dispatched",
            COALESCE((SELECT SUM(c.qty) FROM order_size_cancellations c WHERE c.order_size_id=s.id),0) AS cancelled_qty
            FROM orders o JOIN order_items i ON i.order_id=o.id JOIN order_item_sizes s ON s.order_item_id=i.id
            WHERE o.party_id=:pid AND o.cancelled=0 AND s.cancelled=0
            ORDER BY o.order_no DESC,i.sr_no,s.size_code""",{'pid':int(pid)})
-        df['Pending Qty']=(df['Order Qty'].astype(int)-df['dispatched'].astype(int)-df['cancelled_qty'].astype(int)).clip(lower=0)
-        df=df[df['Pending Qty']>0]
+        # Resolve SQL alias names safely across PostgreSQL/SQLite drivers.
+        _dispatch_col_map={str(c).strip().lower():c for c in df.columns}
+        _dispatched_col=_dispatch_col_map.get("dispatched")
+        _cancelled_col=_dispatch_col_map.get("cancelled_qty")
+        if _dispatched_col is None:
+            df["__dispatched_qty"]=0
+            _dispatched_col="__dispatched_qty"
+        if _cancelled_col is None:
+            df["__cancelled_qty"]=0
+            _cancelled_col="__cancelled_qty"
+        df['Pending Qty']=(pd.to_numeric(df['Order Qty'],errors='coerce').fillna(0)-pd.to_numeric(df[_dispatched_col],errors='coerce').fillna(0)-pd.to_numeric(df[_cancelled_col],errors='coerce').fillna(0)).clip(lower=0).astype(int)
+        df=df[df['Pending Qty']>0].copy()
         # Responsive table on desktop and labelled, touch-friendly fields on mobile.
         st.markdown("""<style>
         .dispatch-table-head{display:grid;grid-template-columns:1.0fr 1.05fr 1.0fr .62fr .75fr .7fr .65fr;gap:8px;padding:9px 10px;background:#173b5c;color:#fff;border-radius:8px 8px 0 0;font-weight:700;font-size:13px;}
@@ -1971,8 +1992,6 @@ def page_dispatched_details(view='party'):
     else:
         pdf=professional_report_pdf_bytes(title,[('Selected Agent',chosen)],report,[('Total SKU Qty',f'{total_dispatched_qty} Pcs'),('Total Amount',f'₹{total_dispatched_amount:,.2f}')])
     st.download_button('Download PDF',pdf,file_name=filename,mime='application/pdf',key=f'{view}_dispatched_history_pdf',use_container_width=True)
-    with st.expander("PDF Preview — Dispatched History", expanded=True):
-        render_pdf_preview(pdf,key=f'{view}_dispatched_pdf_preview',height=620)
 
 
 def page_cancelled_orders():

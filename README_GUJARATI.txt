@@ -52,3 +52,11 @@ Version 7 report/PDF improvements:
 - Dispatched history shows per-SKU dispatched quantity and amount, plus total metrics.
 - Dispatched history PDF includes totals and inline preview.
 - Python syntax compilation passed; live database verification is still required.
+
+
+Version 8 updates:
+- Fixed Pending to Dispatch dispatched/cancelled quantity alias handling across PostgreSQL/SQLite.
+- Removed inline PDF preview from Dispatched History; PDF download remains.
+- Order List Edit navigates to New Order with selected order ID.
+- Order List Delete removes dependent size rows and order items in one transaction, after dispatch/cancellation history checks.
+- Python syntax compilation passed; live Render verification remains required.
