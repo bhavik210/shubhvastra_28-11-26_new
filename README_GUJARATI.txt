@@ -43,3 +43,12 @@ Version 6 - PostgreSQL deadlock fix:
 - Adds a 30-second local lock timeout for schema DDL.
 - This prevents simultaneous app sessions/workers from running ALTER TABLE migrations concurrently.
 - Python syntax compilation passed. A live PostgreSQL multi-session test is still required.
+
+
+Version 7 report/PDF improvements:
+- Explicitly quoted PDF item aliases preserve Particulars/SKU Code on PostgreSQL.
+- Party-wise pending view shows Total SKU Qty and Total Amount metrics.
+- Party-wise pending PDF includes total SKU quantity and amount and now has inline PDF preview.
+- Dispatched history shows per-SKU dispatched quantity and amount, plus total metrics.
+- Dispatched history PDF includes totals and inline preview.
+- Python syntax compilation passed; live database verification is still required.

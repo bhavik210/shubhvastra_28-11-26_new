@@ -1260,7 +1260,7 @@ def page_order_form(edit_id=None):
         odf=q("SELECT o.*,p.party_name,p.phone_number,p.address,p.city,p.state,p.gst_number,p.reference,p.transport_details,p.transport_gst_number,COALESCE(a.agent_name,'') agent_name FROM orders o JOIN parties p ON p.id=o.party_id LEFT JOIN agents a ON a.id=p.agent_id WHERE o.id=:id",{"id":oid}).iloc[0].to_dict()
         try: odf["packaging"]=", ".join(json.loads(odf.get("packaging") or "[]"))
         except Exception: pass
-        it=q('SELECT i.sr_no AS Sr,i.particulars AS Particulars,i.piece_rate AS "WSP Rate",i.discount AS Discount,s.size_code AS Size,s.ordered_qty AS Qty,(SELECT COALESCE(SUM(d.qty),0) FROM order_dispatches d WHERE d.order_size_id=s.id) AS Dispatched FROM order_items i JOIN order_item_sizes s ON s.order_item_id=i.id WHERE i.order_id=:id ORDER BY i.sr_no,s.size_code',{"id":oid})
+        it=q('SELECT i.sr_no AS "Sr",i.particulars AS "Particulars",i.piece_rate AS "WSP Rate",i.discount AS "Discount",s.size_code AS "Size",s.ordered_qty AS "Qty",(SELECT COALESCE(SUM(d.qty),0) FROM order_dispatches d WHERE d.order_size_id=s.id) AS "Dispatched" FROM order_items i JOIN order_item_sizes s ON s.order_item_id=i.id WHERE i.order_id=:id ORDER BY i.sr_no,s.size_code',{"id":oid})
         pdf_data=order_pdf_bytes(odf,it,staff_copy=False)
         staff_pdf_data=order_pdf_bytes(odf,it,staff_copy=True)
         def finish_after_pdf_download():
@@ -1382,7 +1382,7 @@ def page_orders():
                 pdfrow=one("SELECT o.*,p.party_name,p.phone_number,p.address,p.city,p.state,p.gst_number,p.reference,p.transport_details,p.transport_gst_number,COALESCE(a.agent_name,'') agent_name FROM orders o JOIN parties p ON p.id=o.party_id LEFT JOIN agents a ON a.id=p.agent_id WHERE o.id=:id",{"id":oid})
                 if pdfrow:
                     pdfrow["packaging"] = ", ".join(json.loads(pdfrow.get("packaging") or "[]")) if str(pdfrow.get("packaging") or "").startswith("[") else str(pdfrow.get("packaging") or "")
-                    pdfitems=q('SELECT i.sr_no AS Sr,i.particulars AS Particulars,i.piece_rate AS "WSP Rate",i.discount AS Discount,s.size_code AS Size,s.ordered_qty AS Qty,(SELECT COALESCE(SUM(d.qty),0) FROM order_dispatches d WHERE d.order_size_id=s.id) AS Dispatched FROM order_items i JOIN order_item_sizes s ON s.order_item_id=i.id WHERE i.order_id=:id ORDER BY i.sr_no,s.size_code',{"id":oid})
+                    pdfitems=q('SELECT i.sr_no AS "Sr",i.particulars AS "Particulars",i.piece_rate AS "WSP Rate",i.discount AS "Discount",s.size_code AS "Size",s.ordered_qty AS "Qty",(SELECT COALESCE(SUM(d.qty),0) FROM order_dispatches d WHERE d.order_size_id=s.id) AS "Dispatched" FROM order_items i JOIN order_item_sizes s ON s.order_item_id=i.id WHERE i.order_id=:id ORDER BY i.sr_no,s.size_code',{"id":oid})
                     cols[8].download_button("PDF",order_pdf_bytes(pdfrow,pdfitems),file_name=order_pdf_filename(pdfrow),mime="application/pdf",key=f"history_pdf_{oid}",use_container_width=True)
                 cols[9].markdown('<div class="order-mobile-label">Delete</div>',unsafe_allow_html=True)
                 if is_admin() and pending_qty>0 and not int(row["Cancelled"] or 0) and not int(row["Has Dispatch"] or 0):
@@ -1486,7 +1486,7 @@ def party_pending_pdf_bytes(party, report, order_meta):
     story.extend([tbl,Spacer(1,5*mm)])
     total_qty=int(pd.to_numeric(report["Qty"],errors="coerce").fillna(0).sum())
     total_amount=float(pd.to_numeric(report["Amount"],errors="coerce").fillna(0).sum())
-    totals=Table([[Paragraph(f"<b>Total Pending Qty:</b> {total_qty}",label_style),Paragraph(f"<b>Total Pending Amount:</b> ₹{total_amount:,.2f}",label_style)]],colWidths=[90*mm,90*mm])
+    totals=Table([[Paragraph(f"<b>Total SKU Qty:</b> {total_qty}",label_style),Paragraph(f"<b>Total Amount:</b> ₹{total_amount:,.2f}",label_style)]],colWidths=[90*mm,90*mm])
     totals.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,-1),colors.HexColor("#EAF1F8")),("BOX",(0,0),(-1,-1),.6,colors.HexColor("#B7C6D6")),("LEFTPADDING",(0,0),(-1,-1),8),("TOPPADDING",(0,0),(-1,-1),8),("BOTTOMPADDING",(0,0),(-1,-1),8)]))
     story.append(totals)
     doc.build(story)
@@ -1535,6 +1535,19 @@ def professional_report_pdf_bytes(title, info_pairs, report, total_items=None):
         story.append(totals)
     doc.build(story)
     return buff.getvalue()
+
+def render_pdf_preview(pdf_bytes, key="pdf_preview", height=650):
+    """Render a real inline PDF preview in the Streamlit page."""
+    encoded = base64.b64encode(pdf_bytes).decode("ascii")
+    html = f"""
+    <div style="width:100%;border:1px solid #d5dee8;border-radius:10px;overflow:hidden;background:#f4f6f9">
+      <iframe title="PDF Preview" src="data:application/pdf;base64,{encoded}"
+        width="100%" height="{int(height)}" style="border:0;display:block"
+        type="application/pdf"></iframe>
+    </div>
+    """
+    st.components.v1.html(html, height=int(height)+8, scrolling=True)
+
 
 def _pending_raw():
     df=q("""SELECT p.party_name AS "Party Name",COALESCE(a.agent_name,'—') AS "Agent Name",
@@ -1781,7 +1794,11 @@ def page_dispatch(view='dispatch'):
     else:
         st.dataframe(shown,use_container_width=True,hide_index=True,
                      column_config={c:st.column_config.Column(c,alignment="center") for c in shown.columns})
-        st.caption(f'Total pending pieces: {int(shown["Qty"].sum())} · Amount: ₹{shown["Amount"].sum():,.2f}')
+        total_pending_qty=int(pd.to_numeric(shown["Qty"],errors="coerce").fillna(0).sum())
+        total_pending_amount=float(pd.to_numeric(shown["Amount"],errors="coerce").fillna(0).sum())
+        total_cols=st.columns(2)
+        total_cols[0].metric("Total SKU Qty", f"{total_pending_qty:,} Pcs")
+        total_cols[1].metric("Total Amount", f"₹{total_pending_amount:,.2f}")
         if view in ("party","agent"):
             dl_report=st.columns(2)
             if view=='agent':
@@ -1832,6 +1849,8 @@ def page_dispatch(view='dispatch'):
                 safe_orders='_'.join(str(int(x)) for x in meta_rows['order_no'].tolist()) or 'Order'
                 party_filename=f"{safe_orders}_pending_order_{safe_party}.pdf"
                 dl_report[0].download_button('Download PDF',party_pdf,file_name=party_filename,mime='application/pdf',key='party_pending_pdf_custom',use_container_width=True)
+                with st.expander("PDF Preview — Party Wise Pending Report", expanded=True):
+                    render_pdf_preview(party_pdf, key="party_pending_pdf_preview", height=620)
                 party_csv=shown.copy()
                 party_csv.insert(0,'Party Name',party_row.get('party_name',''))
                 party_csv.insert(1,'Phone Number',party_row.get('phone_number',''))
@@ -1924,25 +1943,36 @@ def page_dispatched_details(view='party'):
     }).reset_index()
     report=report.merge(extra,on=group_cols,how='left')
     amount_by_group=shown.copy()
-    amount_by_group['Dispatched Amount']=pd.to_numeric(amount_by_group['Dispatched Qty'],errors='coerce').fillna(0)*pd.to_numeric(amount_by_group['Rate'],errors='coerce').fillna(0)*(1-pd.to_numeric(amount_by_group['Discount'],errors='coerce').fillna(0)/100)
-    amount_summary=amount_by_group.groupby(group_cols,dropna=False,sort=False)['Dispatched Amount'].sum().reset_index()
+    amount_by_group['Dispatched Qty']=pd.to_numeric(amount_by_group['Dispatched Qty'],errors='coerce').fillna(0)
+    amount_by_group['Rate']=pd.to_numeric(amount_by_group['Rate'],errors='coerce').fillna(0)
+    amount_by_group['Discount']=pd.to_numeric(amount_by_group['Discount'],errors='coerce').fillna(0)
+    amount_by_group['Dispatched Amount']=amount_by_group['Dispatched Qty']*amount_by_group['Rate']*(1-amount_by_group['Discount']/100)
+    amount_summary=amount_by_group.groupby(group_cols,dropna=False,sort=False).agg({
+        'Dispatched Qty':'sum','Dispatched Amount':'sum'
+    }).reset_index()
     report=report.merge(amount_summary,on=group_cols,how='left')
-    report['Dispatched Amount']=pd.to_numeric(report['Dispatched Amount'],errors='coerce').fillna(0).round(2).map(lambda v:f"₹{v:,.2f}")
-    display_cols=group_cols+['Dispatch Date','Invoice No.','Dispatch Details','M','L','XL','XXL','Dispatched Amount']+(['Other Sizes'] if 'Other Sizes' in report.columns else [])
+    report['Dispatched Qty']=pd.to_numeric(report['Dispatched Qty'],errors='coerce').fillna(0).astype(int)
+    report['Dispatched Amount']=pd.to_numeric(report['Dispatched Amount'],errors='coerce').fillna(0).round(2)
+    display_cols=group_cols+['Dispatch Date','Invoice No.','Dispatch Details','M','L','XL','XXL','Dispatched Qty','Dispatched Amount']+(['Other Sizes'] if 'Other Sizes' in report.columns else [])
     report=report.reindex(columns=display_cols)
-    st.dataframe(report, use_container_width=True, hide_index=True)
-    total_dispatched_qty=int(pd.to_numeric(shown['Dispatched Qty'],errors='coerce').fillna(0).sum())
+    report['Dispatched Amount']=report['Dispatched Amount'].map(lambda v:f"₹{v:,.2f}")
+    total_dispatched_qty=int(amount_by_group['Dispatched Qty'].sum())
     total_dispatched_amount=float(amount_by_group['Dispatched Amount'].sum()) if not amount_by_group.empty else 0.0
-    st.caption(f"Total Dispatched Qty: {total_dispatched_qty} Pcs · Total Dispatched Amount: ₹{total_dispatched_amount:,.2f}")
+    metric_cols=st.columns(2)
+    metric_cols[0].metric("Total SKU Qty",f"{total_dispatched_qty:,} Pcs")
+    metric_cols[1].metric("Total Amount",f"₹{total_dispatched_amount:,.2f}")
+    st.dataframe(report, use_container_width=True, hide_index=True)
     if shown.empty:
         st.info('પસંદ કરેલા filter માટે dispatched history મળી નથી.')
     if view=='party' and not shown.empty:
         pr=one("SELECT party_name,phone_number,address,city,state,gst_number,reference,transport_details,transport_gst_number FROM parties WHERE party_name=:name ORDER BY id LIMIT 1",{'name':chosen}) or {}
         info=[('Party Name',pr.get('party_name')),('Phone Number',pr.get('phone_number')),('Address',pr.get('address')),('City',pr.get('city')),('State',pr.get('state')),('Party GST Number',pr.get('gst_number')),('Reference',pr.get('reference')),('Transport Name',pr.get('transport_details')),('Transport ID',pr.get('transport_gst_number'))]
-        pdf=professional_report_pdf_bytes(f"PARTY WISE DISPATCHED HISTORY - {chosen}",info,report,[('Total Dispatched Qty',f'{total_dispatched_qty} Pcs'),('Total Dispatched Amount',f'₹{total_dispatched_amount:,.2f}')])
+        pdf=professional_report_pdf_bytes(f"PARTY WISE DISPATCHED HISTORY - {chosen}",info,report,[('Total SKU Qty',f'{total_dispatched_qty} Pcs'),('Total Amount',f'₹{total_dispatched_amount:,.2f}')])
     else:
-        pdf=pending_report_pdf_bytes(title,report)
+        pdf=professional_report_pdf_bytes(title,[('Selected Agent',chosen)],report,[('Total SKU Qty',f'{total_dispatched_qty} Pcs'),('Total Amount',f'₹{total_dispatched_amount:,.2f}')])
     st.download_button('Download PDF',pdf,file_name=filename,mime='application/pdf',key=f'{view}_dispatched_history_pdf',use_container_width=True)
+    with st.expander("PDF Preview — Dispatched History", expanded=True):
+        render_pdf_preview(pdf,key=f'{view}_dispatched_pdf_preview',height=620)
 
 
 def page_cancelled_orders():
