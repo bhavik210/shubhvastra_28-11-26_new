@@ -561,6 +561,14 @@ def _dashboard_performance_data():
     cols=['order_date','ordered_qty','rate','discount','dispatched_qty','cancelled_qty','pending_qty','ordered_amount','dispatched_amount','pending_amount']
     if data.empty:
         return pd.DataFrame(columns=cols)
+    # q() applies display-friendly aliases (e.g. rate -> Rate) for report pages.
+    # Dashboard calculations use internal lowercase keys, so normalize locally.
+    data.columns = [str(col).strip().lower() for col in data.columns]
+    # Keep the dashboard resilient if a database query returns an optional field
+    # with a different alias or an empty result shape.
+    for col in ['order_date','ordered_qty','rate','discount','dispatched_qty','cancelled_qty']:
+        if col not in data.columns:
+            data[col] = 0 if col != 'order_date' else None
     data['order_date']=pd.to_datetime(data['order_date'],errors='coerce')
     for c in ['ordered_qty','rate','discount','dispatched_qty','cancelled_qty']:
         data[c]=pd.to_numeric(data[c],errors='coerce').fillna(0)

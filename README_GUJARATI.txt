@@ -18,3 +18,9 @@ The original uploaded .db was not modified. No live database records are deleted
 
 
 UPDATE v2: Fixed PostgreSQL case-sensitive alias for Details in _pending_raw() by quoting SQL alias as "Details". Also quoted Rate and Dispatched aliases consistently. Python syntax compilation passed.
+
+
+Dashboard Rate Fix:
+- Normalizes query result column names locally in dashboard performance calculation.
+- Prevents KeyError: 'rate' caused by the global report alias normalizer.
+- Python syntax compilation passed; live Render/PostgreSQL end-to-end test is not available here.
