@@ -35,3 +35,11 @@ Version 5 fixes:
 - Order details City/State/Address lookups made case-safe.
 - PostgreSQL connection pool tuned for multi-user responsiveness.
 - Python syntax compilation passed. Live performance and database tests require deployment environment.
+
+
+Version 6 - PostgreSQL deadlock fix:
+- init_db is cached once per Streamlit process.
+- PostgreSQL schema initialization is serialized using transaction-level advisory lock.
+- Adds a 30-second local lock timeout for schema DDL.
+- This prevents simultaneous app sessions/workers from running ALTER TABLE migrations concurrently.
+- Python syntax compilation passed. A live PostgreSQL multi-session test is still required.
