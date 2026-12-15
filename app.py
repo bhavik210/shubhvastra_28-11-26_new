@@ -115,7 +115,7 @@ def db_url():
 def get_engine() -> Engine:
     url = db_url()
     if url:
-        return create_engine(url, pool_pre_ping=True, pool_recycle=300, future=True)
+        return create_engine(url, pool_pre_ping=True, pool_recycle=300, pool_size=5, max_overflow=10, pool_timeout=20, connect_args={"connect_timeout": 10}, future=True)
     # Local development only. Streamlit Cloud needs DATABASE_URL in App settings / Secrets.
     return create_engine(f"sqlite:///{BASE / 'shubhvastra_local.db'}", connect_args={"check_same_thread": False}, future=True)
 
@@ -1589,7 +1589,7 @@ def page_dispatch(view='dispatch'):
             st.info('Please select a Party to view its pending orders.')
             return
         party=parties.loc[parties.id.astype(int)==pid].iloc[0]
-        st.caption(f"Agent: {party['agent_name'] or '—'} · City: {party['city'] or '—'}")
+        st.caption(f"Agent: {party.get('agent_name', '') or '—'} · City: {party.get('City', party.get('city', '')) or '—'}")
 
         # Direct PDF download for the selected party; do not render an on-screen preview table.
         party_pending=_pending_raw()

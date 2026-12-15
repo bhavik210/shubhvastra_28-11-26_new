@@ -28,3 +28,10 @@ Dashboard Rate Fix:
 
 New Order Fix:
 - Fixes AttributeError: Series object has no attribute 'city' by safely reading City/State columns regardless of SQL alias casing.
+
+
+Version 5 fixes:
+- Pending to Dispatch City KeyError fixed with case-safe Series access.
+- Order details City/State/Address lookups made case-safe.
+- PostgreSQL connection pool tuned for multi-user responsiveness.
+- Python syntax compilation passed. Live performance and database tests require deployment environment.
