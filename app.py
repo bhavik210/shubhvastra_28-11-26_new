@@ -186,6 +186,7 @@ def init_db():
             "CREATE INDEX IF NOT EXISTS idx_parties_agent_id ON parties(agent_id)",
             "CREATE INDEX IF NOT EXISTS idx_orders_party_id ON orders(party_id)",
             "CREATE INDEX IF NOT EXISTS idx_orders_order_date ON orders(order_date)",
+            "CREATE INDEX IF NOT EXISTS idx_orders_order_no ON orders(order_no)",
             "CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON order_items(order_id)",
             "CREATE INDEX IF NOT EXISTS idx_order_item_sizes_item_id ON order_item_sizes(order_item_id)",
             "CREATE INDEX IF NOT EXISTS idx_order_dispatches_size_id ON order_dispatches(order_size_id)",
@@ -992,7 +993,9 @@ def page_order_form(edit_id=None):
     for ix,row in old_items.iterrows():
         if f"ord_sku_{ix}" not in st.session_state: st.session_state[f"ord_sku_{ix}"]=str(row.particulars)
         if f"ord_rate_{ix}" not in st.session_state: st.session_state[f"ord_rate_{ix}"]=float(row.piece_rate)
-        if f"ord_disc_{ix}" not in st.session_state: st.session_state[f"ord_disc_{ix}"]=float(row.discount)
+        if f"ord_disc_{ix}" not in st.session_state:
+            # q() normalizes PostgreSQL result aliases (discount -> Discount).
+            st.session_state[f"ord_disc_{ix}"]=float(row.get("Discount", row.get("discount", 0)) or 0)
         sz=q("""SELECT s.size_code,
             CASE WHEN s.ordered_qty
               - COALESCE((SELECT SUM(d.qty) FROM order_dispatches d WHERE d.order_size_id=s.id),0)
@@ -1127,7 +1130,9 @@ def page_order_form(edit_id=None):
                 qvalue=item_cols[j+1].number_input(size,min_value=0,step=1,value=st.session_state[qkey],key=qkey,format="%d")
                 sizes[size]=qvalue
             disc_key=f"ord_disc_{ix}"
-            if disc_key not in st.session_state: st.session_state[disc_key]=f"{float(old.discount) if old is not None else 0.0:.2f}"
+            if disc_key not in st.session_state:
+                old_discount = old.get("Discount", old.get("discount", 0)) if old is not None else 0
+                st.session_state[disc_key]=f"{float(old_discount or 0):.2f}"
             else: st.session_state[disc_key]=str(st.session_state[disc_key])
             disc_text_value=item_cols[5].text_input("Discount (%)",key=disc_key,disabled=bool(edit_id),placeholder="0")
             try:
@@ -1191,7 +1196,14 @@ def page_order_form(edit_id=None):
         if yes.button("Yes, Clean Form",type="primary"):
             for k in list(st.session_state.keys()):
                 if k.startswith(("ord_sku_","ord_rate_","ord_disc_","ord_qty_","ord_last_sku_","ord_pack_","ord_gst_","ord_narration_","ord_party_","ord_date_")): st.session_state.pop(k,None)
-            st.session_state["new_order_row_count"]=5; st.session_state.pop("confirm_clean_order_form",None); st.session_state.pop("edit_order_id",None); st.session_state["pending_page"]="New Order"; st.rerun()
+            was_editing = bool(edit_id)
+            st.session_state["new_order_row_count"]=5
+            st.session_state.pop("confirm_clean_order_form",None)
+            st.session_state.pop("edit_order_id",None)
+            st.session_state["pending_page"]="Utilities" if was_editing else "New Order"
+            if was_editing:
+                st.session_state["top_utilities_submenu"]="Order History / Order List"
+            st.rerun()
         if no.button("No, Go Back"): st.session_state.pop("confirm_clean_order_form",None); st.rerun()
     if save:
         try:
@@ -1384,19 +1396,14 @@ def page_orders():
                 cols[7].markdown('<div class="order-mobile-label">Edit</div>',unsafe_allow_html=True)
                 if is_admin() and pending_qty>0 and not int(row["Cancelled"] or 0):
                     if cols[7].button("Edit",key=f"history_edit_{oid}",use_container_width=True):
-                        # Defer navigation widget-state changes until the next script
-                        # run, before top_main_navigation is instantiated.
                         st.session_state["edit_order_id"]=oid
-                        st.session_state["pending_order_edit_navigation"]="New Order"
                         st.rerun()
                 else:
                     cols[7].write("—")
                 cols[8].markdown('<div class="order-mobile-label">PDF</div>',unsafe_allow_html=True)
-                pdfrow=one("SELECT o.*,p.party_name,p.phone_number,p.address,p.city,p.state,p.gst_number,p.reference,p.transport_details,p.transport_gst_number,COALESCE(a.agent_name,'') agent_name FROM orders o JOIN parties p ON p.id=o.party_id LEFT JOIN agents a ON a.id=p.agent_id WHERE o.id=:id",{"id":oid})
-                if pdfrow:
-                    pdfrow["packaging"] = ", ".join(json.loads(pdfrow.get("packaging") or "[]")) if str(pdfrow.get("packaging") or "").startswith("[") else str(pdfrow.get("packaging") or "")
-                    pdfitems=q('SELECT i.sr_no AS "Sr",i.particulars AS "Particulars",i.piece_rate AS "WSP Rate",i.discount AS "Discount",s.size_code AS "Size",s.ordered_qty AS "Qty",(SELECT COALESCE(SUM(d.qty),0) FROM order_dispatches d WHERE d.order_size_id=s.id) AS "Dispatched" FROM order_items i JOIN order_item_sizes s ON s.order_item_id=i.id WHERE i.order_id=:id ORDER BY i.sr_no,s.size_code',{"id":oid})
-                    cols[8].download_button("PDF",order_pdf_bytes(pdfrow,pdfitems),file_name=order_pdf_filename(pdfrow),mime="application/pdf",key=f"history_pdf_{oid}",use_container_width=True)
+                if cols[8].button("PDF", key=f"history_pdf_prepare_{oid}", use_container_width=True):
+                    st.session_state["order_list_pdf_id"] = oid
+                    st.rerun()
                 cols[9].markdown('<div class="order-mobile-label">Delete</div>',unsafe_allow_html=True)
                 if is_admin() and not int(row["Has Dispatch"] or 0):
                     if cols[9].button("Delete",key=f"history_delete_{oid}",use_container_width=True):
@@ -1410,12 +1417,18 @@ def page_orders():
             yes,no=st.columns(2)
             if yes.button("Confirm Delete",type="primary",key="history_confirm_delete"):
                 dispatched=one("SELECT d.id FROM order_dispatches d JOIN order_item_sizes s ON s.id=d.order_size_id JOIN order_items i ON i.id=s.order_item_id WHERE i.order_id=:id LIMIT 1",{"id":int(del_id)})
-                has_cancellations=one("SELECT c.id FROM order_size_cancellations c JOIN order_item_sizes s ON s.id=c.order_size_id JOIN order_items i ON i.id=s.order_item_id WHERE i.order_id=:id LIMIT 1",{"id":int(del_id)})
-                if dispatched or has_cancellations:
-                    st.error("આ Order સાથે Dispatch અથવા Cancellation History જોડાયેલી છે, તેથી સુરક્ષિત રીતે Delete કરી શકાતો નથી.")
+                if dispatched:
+                    st.error("આ Order માં Dispatch History છે, તેથી સુરક્ષિત રીતે Delete કરી શકાતો નથી.")
                 else:
                     try:
                         with engine.begin() as conn:
+                            # Remove cancellation child rows explicitly for consistent
+                            # behavior on PostgreSQL and SQLite, then remove size/item/order.
+                            conn.execute(text("""DELETE FROM order_size_cancellations
+                                WHERE order_size_id IN (
+                                    SELECT s.id FROM order_item_sizes s
+                                    JOIN order_items i ON i.id=s.order_item_id
+                                    WHERE i.order_id=:id)"""), {"id": int(del_id)})
                             conn.execute(text("""DELETE FROM order_item_sizes
                                 WHERE order_item_id IN (SELECT id FROM order_items WHERE order_id=:id)"""),{"id":int(del_id)})
                             conn.execute(text("DELETE FROM order_items WHERE order_id=:id"),{"id":int(del_id)})
@@ -1429,6 +1442,40 @@ def page_orders():
                         st.error(f"Order delete ન થયો: {delete_error}")
             if no.button("Cancel",key="history_cancel_delete"):
                 st.session_state.pop("confirm_delete_order_id",None); st.rerun()
+
+        # Generate a single selected order PDF on demand, not one PDF query per row.
+        pdf_order_id = st.session_state.get("order_list_pdf_id")
+        if pdf_order_id:
+            pdfrow = one("SELECT o.*,p.party_name,p.phone_number,p.address,p.city,p.state,p.gst_number,p.reference,p.transport_details,p.transport_gst_number,COALESCE(a.agent_name,'') agent_name FROM orders o JOIN parties p ON p.id=o.party_id LEFT JOIN agents a ON a.id=p.agent_id WHERE o.id=:id", {"id": int(pdf_order_id)})
+            if pdfrow:
+                pdfrow["packaging"] = ", ".join(json.loads(pdfrow.get("packaging") or "[]")) if str(pdfrow.get("packaging") or "").startswith("[") else str(pdfrow.get("packaging") or "")
+                pdfitems = q('SELECT i.sr_no AS "Sr",i.particulars AS "Particulars",i.piece_rate AS "WSP Rate",i.discount AS "Discount",s.size_code AS "Size",s.ordered_qty AS "Qty",(SELECT COALESCE(SUM(d.qty),0) FROM order_dispatches d WHERE d.order_size_id=s.id) AS "Dispatched" FROM order_items i JOIN order_item_sizes s ON s.order_item_id=i.id WHERE i.order_id=:id ORDER BY i.sr_no,s.size_code', {"id": int(pdf_order_id)})
+                st.download_button("Download Selected Order PDF", order_pdf_bytes(pdfrow, pdfitems),
+                    file_name=order_pdf_filename(pdfrow), mime="application/pdf",
+                    key=f"history_pdf_download_{int(pdf_order_id)}")
+            else:
+                st.warning("આ Order મળ્યો નથી.")
+            if st.button("Close PDF", key=f"close_history_pdf_{int(pdf_order_id)}"):
+                st.session_state.pop("order_list_pdf_id", None)
+                st.rerun()
+
+        # Edit the selected order directly below the list; keep the user on Order List.
+        edit_id = st.session_state.get("edit_order_id")
+        if is_admin() and edit_id:
+            edit_match = df.loc[df["ID"].astype(int) == int(edit_id)]
+            if edit_match.empty:
+                st.warning("Edit માટે પસંદ કરેલો Order હાલની search માં દેખાતો નથી. Search ખાલી કરીને ફરી પ્રયાસ કરો.")
+                if st.button("Close Edit", key="close_missing_order_edit"):
+                    st.session_state.pop("edit_order_id", None)
+                    st.rerun()
+            else:
+                st.divider()
+                st.subheader(f"Edit Order #{int(edit_match.iloc[0]['Order Number'])}")
+                if st.button("Close Edit", key=f"close_order_edit_{int(edit_id)}"):
+                    st.session_state.pop("edit_order_id", None)
+                    st.rerun()
+                with st.container(border=True):
+                    page_order_form(int(edit_id))
 
 def page_order_details():
     oid=int(st.session_state.get("selected_order",0)); o=one("SELECT o.*,p.party_name,p.phone_number,p.address,p.city,p.state,p.reference,a.agent_name FROM orders o JOIN parties p ON p.id=o.party_id LEFT JOIN agents a ON a.id=p.agent_id WHERE o.id=:id",{"id":oid})
@@ -2261,6 +2308,41 @@ def page_users():
             st.success(f"User '{uname}' ની વિગતો અપડેટ થઈ.")
             st.rerun()
 
+    # Delete is available only for non-admin accounts. Admin accounts are protected.
+    st.divider()
+    st.markdown("#### Delete User")
+    if str(selected["role"]).lower() == "admin":
+        st.info("Admin User Delete કરી શકાતો નથી. Admin account સુરક્ષા માટે protected છે.")
+    else:
+        st.warning(f"શું તમે User '{selected['username']}' ને કાયમી Delete કરવા માંગો છો?")
+        delete_col, cancel_col = st.columns(2)
+        if delete_col.button("Delete User", type="primary", key=f"request_delete_user_{selected_id}"):
+            st.session_state["confirm_delete_user_id"] = int(selected_id)
+        pending_delete_user = st.session_state.get("confirm_delete_user_id")
+        if pending_delete_user == int(selected_id):
+            st.error("આ User account અને તેની login access કાયમી દૂર થશે.")
+            yes_col, no_col = st.columns(2)
+            if yes_col.button("YES — Delete User", type="primary", key=f"confirm_delete_user_{selected_id}"):
+                try:
+                    if int(selected_id) == int(current_user()["id"]):
+                        raise ValueError("હાલમાં Login થયેલા Admin accountને delete કરી શકાતો નથી.")
+                    target = one("SELECT id,role,username FROM users WHERE id=:id", {"id": int(selected_id)})
+                    if not target:
+                        raise ValueError("User પહેલેથી delete થયો છે.")
+                    if str(target.get("role","")).lower() == "admin":
+                        raise ValueError("Admin account delete કરવાની મંજૂરી નથી.")
+                    active_admins = int(one("SELECT COUNT(*) AS n FROM users WHERE role='admin' AND active=1")["n"])
+                    if active_admins < 1:
+                        raise ValueError("ઓછામાં ઓછો એક Active Admin જરૂરી છે.")
+                    run("DELETE FROM users WHERE id=:id", {"id": int(selected_id)})
+                    st.session_state.pop("confirm_delete_user_id", None)
+                    st.success(f"User '{target['username']}' Delete થયો.")
+                    st.rerun()
+                except Exception as user_delete_error:
+                    st.error(f"User Delete થઈ શક્યો નથી: {user_delete_error}")
+            if no_col.button("NO — Cancel", key=f"cancel_delete_user_{selected_id}"):
+                st.session_state.pop("confirm_delete_user_id", None)
+                st.rerun()
 
 
 # ------------------------------------------------------------------
@@ -2628,6 +2710,26 @@ def page_backup_restore():
     if engine.dialect.name=="sqlite":
         st.warning("Local SQLite mode છે. Streamlit Cloud પર permanent/shared data માટે managed PostgreSQL અને DATABASE_URL configure કરવું જરૂરી છે.")
     st.divider()
+    st.subheader("Current Backup (.db)")
+    st.caption("હાલના PostgreSQL/SQLite data નો નવીનતમ snapshot .db ફાઇલ તરીકે તમારા computerમાં Download કરો.")
+    if st.button("Create Current Backup", type="primary", key="create_current_db_backup"):
+        try:
+            snapshot = make_sqlite_database_backup()
+            st.session_state["current_db_backup_bytes"] = snapshot
+            st.session_state["current_db_backup_filename"] = f"shubhvastra_current_backup_{date.today().isoformat()}.db"
+            st.success("Current Backup તૈયાર છે. હવે નીચે Download કરો.")
+        except Exception as backup_error:
+            st.error(f"Current Backup બનાવી શકાયો નથી: {backup_error}")
+    if st.session_state.get("current_db_backup_bytes"):
+        st.download_button(
+            "⬇️ Download Current Backup (.db)",
+            data=st.session_state["current_db_backup_bytes"],
+            file_name=st.session_state.get("current_db_backup_filename", "shubhvastra_current_backup.db"),
+            mime="application/vnd.sqlite3",
+            key="download_current_db_backup",
+            use_container_width=True
+        )
+    st.divider()
     st.subheader("1. Full Backup Download")
     st.write("Full Backup ZIP માં 1) Full Restore JSON, 2) Database File (.db), અને 3) Party Master ની latest Export Parties CSV — ત્રણેય files સામેલ છે. Full Restore JSON માં Party, Agent, SKU, Orders, Pending, Dispatched, History, Cancelled અને User Access data સામેલ છે.")
     st.info("Restore કર્યા પછી જૂના backup માં જે user accounts, roles અને login credentials હતા તે જ પાછા આવશે. Password સુરક્ષિત hash સ્વરૂપે સાચવાય છે; ZIP માં plaintext password રાખવામાં આવતો નથી, પરંતુ restore પછી એ જ password થી login થઈ શકશે.")
@@ -2671,12 +2773,6 @@ def page_backup_restore():
 if "pending_page" in st.session_state:
     st.session_state["main_navigation"] = st.session_state.pop("pending_page")
     st.session_state["page"] = st.session_state["main_navigation"]
-if "pending_order_edit_navigation" in st.session_state:
-    _edit_nav_target = st.session_state.pop("pending_order_edit_navigation")
-    st.session_state["main_navigation"] = _edit_nav_target
-    st.session_state["page"] = _edit_nav_target
-    st.session_state["top_main_navigation"] = _edit_nav_target
-    st.session_state.pop("top_utilities_submenu", None)
 
 header()
 if not require_login():
@@ -2829,20 +2925,24 @@ with st.container(key="top_navigation"):
         if is_admin():
             backup_action_col, logout_action_col = st.columns(2, gap="small")
             with backup_action_col:
-                try:
-                    _nav_backup_date = datetime.now(ZoneInfo("Asia/Kolkata")).date()
-                    _nav_db_backup = make_sqlite_database_backup()
+                if st.button("⬇ Backup", key="top_navigation_prepare_backup",
+                             use_container_width=True, help="Prepare a current .db snapshot for download"):
+                    try:
+                        _nav_backup_date = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+                        st.session_state["top_nav_db_backup_bytes"] = make_sqlite_database_backup()
+                        st.session_state["top_nav_db_backup_name"] = f"shubhvastra_database_{_nav_backup_date.isoformat()}.db"
+                    except Exception as _nav_backup_error:
+                        st.error(f"Backup error: {_nav_backup_error}")
+                if st.session_state.get("top_nav_db_backup_bytes"):
                     st.download_button(
-                        "⬇ Backup",
-                        data=_nav_db_backup,
-                        file_name=f"shubhvastra_database_{_nav_backup_date.isoformat()}.db",
+                        "Download .db",
+                        data=st.session_state["top_nav_db_backup_bytes"],
+                        file_name=st.session_state.get("top_nav_db_backup_name", "shubhvastra_database.db"),
                         mime="application/vnd.sqlite3",
-                        key="top_navigation_database_backup",
+                        key="top_navigation_database_backup_download",
                         use_container_width=True,
-                        help="Download latest complete database backup (.db)"
+                        help="Download prepared complete database snapshot"
                     )
-                except Exception as _nav_backup_error:
-                    st.error(f"Backup error: {_nav_backup_error}")
             with logout_action_col:
                 if st.button("Logout", key="top_navigation_logout", use_container_width=True):
                     st.session_state.pop("authenticated_user", None)
@@ -2906,10 +3006,7 @@ elif page=="New Order":
 elif page=="Utilities" and util_choice == "Item Master" and role_name in ("admin", "member"): page_sku()
 elif page=="Utilities" and util_choice == "Agent Master" and role_name in ("admin", "member"): page_agents()
 elif page=="Utilities" and util_choice == "Order History / Order List":
-    if is_admin() and st.session_state.get("edit_order_id"):
-        page_order_form(st.session_state.get("edit_order_id"))
-    else:
-        page_orders()
+    page_orders()
 elif page=="Utilities" and util_choice == "Cancelled Orders": page_cancelled_orders()
 elif page=="Dispatched Details": page_dispatched_details("party" if dispatched_choice == "Party Wise Dispatched History" else "agent")
 elif page=="Utilities" and util_choice == "Admin Panel" and is_admin():

@@ -67,3 +67,20 @@ Version 9 fixes:
 - Delete button is available for admin on orders with no dispatch history, including zero-pending/cancelled orders, subject to cancellation-history protection.
 - Dashboard metric and performance errors are isolated so login does not crash the entire dashboard; exact DB errors are shown for diagnosis.
 - Python syntax compilation passed. Live Render/PostgreSQL end-to-end testing remains required.
+
+
+Version 10 requested complete changes:
+- Fixes edit-mode discount Series access for PostgreSQL-normalized Discount column.
+- Order List Edit opens inline below the Order List and does not navigate to New Order.
+- Order edit saves return to Order List; Close Edit control included.
+- Explicit Delete confirmation with YES/NO retained for invoices; dispatch/cancellation history remains protected.
+- Admin Panel: non-admin users can be deleted with YES/NO confirmation; admin accounts and current logged-in account are protected.
+- Backup & Restore: Create Current Backup generates a current .db snapshot and offers a download.
+- Added order_no index for list/search performance.
+- Python syntax compilation passed. Live Render/PostgreSQL testing is not possible from this build environment; deploy only after taking a database backup.
+
+Additional v10.1 hardening:
+- Fixed the second edit-mode discount access (old.discount) using safe Series.get for PostgreSQL's Discount alias.
+- Top navigation Backup no longer builds a database snapshot on every rerun; it prepares the snapshot only when clicked.
+- Order List no longer runs two PDF-related queries for every listed order on every rerun. PDF data is fetched only after the selected row's PDF button is clicked.
+- Invoice deletion now explicitly removes cancellation child rows before sizes/items/order; dispatched orders remain protected.
