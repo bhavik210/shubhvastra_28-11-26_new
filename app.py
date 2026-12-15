@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 from pathlib import Path
 import pandas as pd
 import streamlit as st
-from sqlalchemy import create_engine, text, inspect, MetaData, Table as SQLTable, Column, Integer, Text
+from sqlalchemy import create_engine, text, inspect, MetaData, Table, Column, Integer, Text
 from sqlalchemy.engine import Engine
 from werkzeug.security import generate_password_hash, check_password_hash
 from reportlab.lib import colors
@@ -124,7 +124,20 @@ engine = get_engine()
 
 def q(sql, params=None):
     with engine.connect() as conn:
-        return pd.read_sql_query(text(sql), conn, params=params or {})
+        df = pd.read_sql_query(text(sql), conn, params=params or {})
+    # PostgreSQL folds unquoted SQL aliases to lowercase, unlike SQLite.
+    # Normalize known report aliases so the existing UI receives stable names.
+    canonical = {
+        "dispatched": "Dispatched", "rate": "Rate", "discount": "Discount",
+        "qty": "Qty", "amount": "Amount", "cancelled": "Cancelled",
+        "size": "Size", "sr": "Sr", "agent": "Agent",
+        "city": "City", "state": "State", "address": "Address",
+    }
+    rename = {col: canonical[col.lower()] for col in df.columns
+              if isinstance(col, str) and col.lower() in canonical and col != canonical[col.lower()]}
+    if rename:
+        df = df.rename(columns=rename)
+    return df
 
 
 def one(sql, params=None):
@@ -156,6 +169,18 @@ def init_db():
     ]
     with engine.begin() as conn:
         for stmt in stmts: conn.execute(text(stmt))
+        # Idempotent indexes improve common joins and report filters.
+        index_stmts = [
+            "CREATE INDEX IF NOT EXISTS idx_parties_agent_id ON parties(agent_id)",
+            "CREATE INDEX IF NOT EXISTS idx_orders_party_id ON orders(party_id)",
+            "CREATE INDEX IF NOT EXISTS idx_orders_order_date ON orders(order_date)",
+            "CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON order_items(order_id)",
+            "CREATE INDEX IF NOT EXISTS idx_order_item_sizes_item_id ON order_item_sizes(order_item_id)",
+            "CREATE INDEX IF NOT EXISTS idx_order_dispatches_size_id ON order_dispatches(order_size_id)",
+            "CREATE INDEX IF NOT EXISTS idx_order_size_cancellations_size_id ON order_size_cancellations(order_size_id)",
+        ]
+        for stmt in index_stmts:
+            conn.execute(text(stmt))
         # Add columns if upgrading a prior PostgreSQL schema.
         if engine.dialect.name == "postgresql":
             conn.execute(text("ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancelled INTEGER NOT NULL DEFAULT 0"))
@@ -1308,7 +1333,7 @@ def page_orders():
         for c, label in zip(h,["Order No.","Order Date","Party Name","Qty","Pending","Amount","Agent Name","Edit","PDF","Delete"]):
             c.markdown(f'<div class="order-list-header"><b>{label}</b></div>',unsafe_allow_html=True)
         for _, row in df.iterrows():
-            oid=int(row["ID"])
+            oid=int(row.get("ID", row.get("id")))
             with st.container(border=True):
                 cols=st.columns([1.0,1.1,1.8,.65,.65,1.0,1.25,.75,.95,.85])
                 mobile_fields=[
@@ -2385,7 +2410,7 @@ def restore_full_backup(uploaded_bytes, uploaded_name):
     id_maps = {table: {} for table in table_order}
     # Keep source rows that cannot be attached to a verified parent in a separate
     # recovery table. This preserves the original row data without inventing links.
-    recovery_table = SQLTable(
+    recovery_table = Table(
         "restore_recovery_records", MetaData(),
         Column("id", Integer, primary_key=True, autoincrement=True),
         Column("source_backup", Text, nullable=False),

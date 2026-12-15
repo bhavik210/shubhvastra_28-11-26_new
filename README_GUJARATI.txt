@@ -1,22 +1,17 @@
-SHUBHVASTRA RESTORE FIX v2
+SHUBHVASTRA COMPLETE POSTGRESQL APP FIX
 
-Fix:
-- Resolve the SQLAlchemy Table vs ReportLab Table name collision that caused:
-  "<Table@... unknown rows x unknown cols> ... invalid data type".
-- ReportLab PDF tables continue to use Table.
-- SQLAlchemy recovery table now uses SQLTable.
+Fixes:
+- Normalizes PostgreSQL lowercase result aliases (Dispatched, Rate, Discount, Qty, Amount, Size, etc.) to the exact names expected by existing pandas/report code.
+- Order List safely reads ID/id.
+- Adds idempotent indexes on common join/filter columns for report performance.
+- Keeps restore safety: no unsafe parent-ID fallback; missing parent rows are not attached to another order.
+- Includes existing logos and Streamlit config.
 
-Deployment:
-1. Extract this ZIP.
-2. Replace app.py in your existing GitHub repository with this app.py.
-3. Keep all other project files, folders, logos, images and assets unchanged.
-4. Keep your existing requirements.txt if it contains additional dependencies; otherwise use the included file.
-5. Commit to the same branch connected to Render and wait for deployment to finish.
-6. Before retrying Restore, take a fresh PostgreSQL backup.
-7. Upload your original .db or Full Backup ZIP and retry Restore.
+DEPLOY:
+1. Take a fresh PostgreSQL backup.
+2. Extract ZIP and replace app.py in the GitHub repo.
+3. Keep the included static folder and .streamlit config; keep other project assets.
+4. If your current requirements.txt has extra dependencies, preserve them.
+5. Commit to the Render-connected branch and wait until deployment is Live.
 
-IMPORTANT:
-- The uploaded original .db is not modified by this code.
-- The restore process does not delete or overwrite existing live rows.
-- Records with missing parent references are retained in restore_recovery_records rather than linked to an incorrect order.
-- Python syntax compilation passed. This is not an end-to-end test against your live Render database.
+The original uploaded .db was not modified. No live database records are deleted by these code changes. Python syntax compilation passed, but live Render/PostgreSQL end-to-end testing was not possible here. Performance also depends on database network latency, Render resources and data volume.
