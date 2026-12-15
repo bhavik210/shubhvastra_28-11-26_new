@@ -15,3 +15,6 @@ DEPLOY:
 5. Commit to the Render-connected branch and wait until deployment is Live.
 
 The original uploaded .db was not modified. No live database records are deleted by these code changes. Python syntax compilation passed, but live Render/PostgreSQL end-to-end testing was not possible here. Performance also depends on database network latency, Render resources and data volume.
+
+
+UPDATE v2: Fixed PostgreSQL case-sensitive alias for Details in _pending_raw() by quoting SQL alias as "Details". Also quoted Rate and Dispatched aliases consistently. Python syntax compilation passed.

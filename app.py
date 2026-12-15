@@ -1519,9 +1519,9 @@ def professional_report_pdf_bytes(title, info_pairs, report, total_items=None):
 def _pending_raw():
     df=q("""SELECT p.party_name AS "Party Name",COALESCE(a.agent_name,'—') AS "Agent Name",
       o.order_no AS "Order No.",o.order_date AS "Order Date",i.particulars AS "SKU Code",
-      s.size_code AS "Size",s.ordered_qty AS "Order Qty",i.piece_rate AS Rate,
-      i.discount AS "Discount",o.narration AS Details,
-      COALESCE((SELECT SUM(d.qty) FROM order_dispatches d WHERE d.order_size_id=s.id),0) AS Dispatched,
+      s.size_code AS "Size",s.ordered_qty AS "Order Qty",i.piece_rate AS "Rate",
+      i.discount AS "Discount",o.narration AS "Details",
+      COALESCE((SELECT SUM(d.qty) FROM order_dispatches d WHERE d.order_size_id=s.id),0) AS "Dispatched",
       COALESCE((SELECT SUM(c.qty) FROM order_size_cancellations c WHERE c.order_size_id=s.id),0) AS "Cancelled Qty"
       FROM orders o JOIN parties p ON p.id=o.party_id LEFT JOIN agents a ON a.id=p.agent_id
       JOIN order_items i ON i.order_id=o.id JOIN order_item_sizes s ON s.order_item_id=i.id
