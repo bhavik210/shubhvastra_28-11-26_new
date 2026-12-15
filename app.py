@@ -15,6 +15,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image as PDFImage
 
 APP_BUILD = "2026.12.15-v11-series-safe"
+APP_BUILD_VERSION = "2026.12.15-v12-orderlist-edit-delete-fix"
 BASE = Path(__file__).resolve().parent
 SIZES = ["M", "L", "XL", "XXL"]
 REFERENCES = ["AGENT", "DIRECT", "CHAIN STORE", "EXPORTER"]
@@ -1355,7 +1356,7 @@ def page_orders():
     st.title("Order List")
     with st.container(key="order_list_mobile_scope"):
         search=st.text_input("Search Order Number / Party", key="order_history_search", placeholder="Type order number or party name…")
-        df=q("""SELECT o.id AS ID,o.order_no AS "Order Number",o.order_date AS "Order Date",
+        df=q("""SELECT o.id AS "ID",o.order_no AS "Order Number",o.order_date AS "Order Date",
                  p.party_name AS "Party Name",
                  COALESCE(SUM(CASE WHEN o.cancelled=0 AND s.cancelled=0 THEN (CASE WHEN s.ordered_qty
                    - COALESCE((SELECT SUM(d.qty) FROM order_dispatches d WHERE d.order_size_id=s.id),0)
@@ -1403,7 +1404,11 @@ def page_orders():
                 cols[7].markdown('<div class="order-mobile-label">Edit</div>',unsafe_allow_html=True)
                 if is_admin() and pending_qty>0 and not int(row["Cancelled"] or 0):
                     if cols[7].button("Edit",key=f"history_edit_{oid}",use_container_width=True):
-                        st.session_state["edit_order_id"]=oid
+                        st.session_state["edit_order_id"] = oid
+                        # Keep the user on Utilities > Order History / Order List.
+                        st.session_state["pending_page"] = "Utilities"
+                        st.session_state["top_utilities_submenu"] = "Order History / Order List"
+                        st.session_state.pop("top_main_navigation", None)
                         st.rerun()
                 else:
                     cols[7].write("—")
@@ -1418,8 +1423,8 @@ def page_orders():
                 else:
                     cols[9].write("Locked" if int(row["Has Dispatch"] or 0) else "—")
         del_id=st.session_state.get("confirm_delete_order_id")
-        if is_admin() and del_id and not df.empty and del_id in df.ID.astype(int).tolist():
-            target=df.loc[df.ID.astype(int)==int(del_id)].iloc[0]
+        if is_admin() and del_id and not df.empty and del_id in df["ID"].astype(int).tolist():
+            target=df.loc[df["ID"].astype(int)==int(del_id)].iloc[0]
             st.warning(f"Order #{int(target['Order Number'])} delete કરવો છે? આ action પાછું ફેરવી શકાતું નથી.")
             yes,no=st.columns(2)
             if yes.button("Confirm Delete",type="primary",key="history_confirm_delete"):
@@ -1469,15 +1474,31 @@ def page_orders():
         # Edit the selected order directly below the list; keep the user on Order List.
         edit_id = st.session_state.get("edit_order_id")
         if is_admin() and edit_id:
-            edit_match = df.loc[df["ID"].astype(int) == int(edit_id)]
-            if edit_match.empty:
-                st.warning("Edit માટે પસંદ કરેલો Order હાલની search માં દેખાતો નથી. Search ખાલી કરીને ફરી પ્રયાસ કરો.")
+            # Fetch independently of the visible search result.
+            edit_order = one("SELECT o.id,o.order_no,o.order_date,o.delivery_date,o.packaging,o.gst_type,o.narration,p.party_name,p.phone_number,p.city,p.state,COALESCE(a.agent_name,'') AS agent_name FROM orders o JOIN parties p ON p.id=o.party_id LEFT JOIN agents a ON a.id=p.agent_id WHERE o.id=:id", {"id": int(edit_id)})
+            if not edit_order:
+                st.warning("Edit માટે પસંદ કરેલો Order મળ્યો નથી અથવા delete થયો છે.")
                 if st.button("Close Edit", key="close_missing_order_edit"):
                     st.session_state.pop("edit_order_id", None)
                     st.rerun()
             else:
                 st.divider()
-                st.subheader(f"Edit Order #{int(edit_match.iloc[0]['Order Number'])}")
+                st.subheader(f"Edit Order #{int(edit_order['order_no'])} — Complete Details")
+                st.caption(f"Party: {edit_order['party_name']}  |  Order Date: {str(edit_order['order_date'])[:10]}  |  Delivery Date: {str(edit_order.get('delivery_date') or '—')[:10]}  |  Agent: {edit_order.get('agent_name') or '—'}")
+                # Show every size line including dispatched/cancelled quantities.
+                all_edit_lines = q("""SELECT i.sr_no AS \"Sr No\",i.particulars AS \"SKU Code\",
+                    i.piece_rate AS \"WSP Rate\",COALESCE(i.discount,0) AS \"Discount\",
+                    s.size_code AS \"Size\",s.ordered_qty AS \"Ordered Qty\",
+                    COALESCE((SELECT SUM(d.qty) FROM order_dispatches d WHERE d.order_size_id=s.id),0) AS \"Dispatched Qty\",
+                    COALESCE((SELECT SUM(c.qty) FROM order_size_cancellations c WHERE c.order_size_id=s.id),0) AS \"Cancelled Qty\",
+                    CASE WHEN s.cancelled=1 THEN 0 ELSE s.ordered_qty
+                      - COALESCE((SELECT SUM(d.qty) FROM order_dispatches d WHERE d.order_size_id=s.id),0)
+                      - COALESCE((SELECT SUM(c.qty) FROM order_size_cancellations c WHERE c.order_size_id=s.id),0) END AS \"Pending Qty\"
+                    FROM order_items i JOIN order_item_sizes s ON s.order_item_id=i.id
+                    WHERE i.order_id=:id ORDER BY i.sr_no, CASE s.size_code WHEN 'M' THEN 1 WHEN 'L' THEN 2 WHEN 'XL' THEN 3 WHEN 'XXL' THEN 4 ELSE 5 END""", {"id": int(edit_id)})
+                if not all_edit_lines.empty:
+                    st.dataframe(all_edit_lines, use_container_width=True, hide_index=True)
+                st.markdown("**નીચે Pending Qty edit કરો. Dispatched / Cancelled Qty સુરક્ષિત રહેશે.**")
                 if st.button("Close Edit", key=f"close_order_edit_{int(edit_id)}"):
                     st.session_state.pop("edit_order_id", None)
                     st.rerun()
