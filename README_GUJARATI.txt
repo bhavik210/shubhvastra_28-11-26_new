@@ -24,3 +24,7 @@ Dashboard Rate Fix:
 - Normalizes query result column names locally in dashboard performance calculation.
 - Prevents KeyError: 'rate' caused by the global report alias normalizer.
 - Python syntax compilation passed; live Render/PostgreSQL end-to-end test is not available here.
+
+
+New Order Fix:
+- Fixes AttributeError: Series object has no attribute 'city' by safely reading City/State columns regardless of SQL alias casing.

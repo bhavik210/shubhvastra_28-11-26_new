@@ -1001,8 +1001,8 @@ def page_order_form(edit_id=None):
         party=parties.loc[parties.id==party_id].iloc[0]
         info=st.columns(4)
         info[0].text_input("Phone",str(party.phone_number),disabled=True,key=f"ord_phone_{edit_id or 'new'}")
-        info[1].text_input("City",str(party.city),disabled=True,key=f"ord_city_{edit_id or 'new'}")
-        info[2].text_input("State",str(party.state),disabled=True,key=f"ord_state_{edit_id or 'new'}")
+        info[1].text_input("City",str(party.get("City", party.get("city", "")) or ""),disabled=True,key=f"ord_city_{edit_id or 'new'}")
+        info[2].text_input("State",str(party.get("State", party.get("state", "")) or ""),disabled=True,key=f"ord_state_{edit_id or 'new'}")
         info[3].text_input("Agent",str(party.agent_name),disabled=True,key=f"ord_agent_{edit_id or 'new'}")
     st.subheader("Item Details")
     # Keep the SKU dropdown available in New Order and allow authorized users
