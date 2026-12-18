@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 from pathlib import Path
 import pandas as pd
 import streamlit as st
-from sqlalchemy import create_engine, text, inspect, MetaData, Table, Column, Integer, Text
+from sqlalchemy import create_engine, text, inspect, MetaData, Table as SQLAlchemyTable, Column, Integer, Text
 from sqlalchemy.engine import Engine
 from werkzeug.security import generate_password_hash, check_password_hash
 from reportlab.lib import colors
@@ -832,12 +832,89 @@ def page_parties():
         placeholder="Party name, phone, city, state, GST, agent અથવા transport લખો...",
         key="party_master_search_live",
     )
-    df=q("SELECT p.party_name AS \"Party Name\",p.phone_number AS \"Phone Number\",p.city AS City,p.state AS State,p.gst_number AS \"Party GST Number\",p.reference AS Reference,COALESCE(a.agent_name,'') AS Agent,p.transport_details AS \"Transport Name\",p.transport_gst_number AS \"Transport ID\",p.address AS Address,p.id AS _party_id FROM parties p LEFT JOIN agents a ON a.id=p.agent_id ORDER BY p.party_name LIMIT 1000")
+    # Live party-wise order summary. LEFT JOIN keeps every party visible, including parties with no orders.
+    df=q("""
+        WITH dispatch_totals AS (
+            SELECT order_size_id, SUM(qty) AS dispatched_qty
+            FROM order_dispatches GROUP BY order_size_id
+        ), cancellation_totals AS (
+            SELECT order_size_id, SUM(qty) AS cancelled_qty
+            FROM order_size_cancellations GROUP BY order_size_id
+        ), size_rows AS (
+            SELECT o.party_id, s.ordered_qty,
+                   COALESCE(d.dispatched_qty,0) AS dispatched_qty,
+                   COALESCE(c.cancelled_qty,0) AS cancelled_qty,
+                   COALESCE(i.piece_rate,0) AS piece_rate,
+                   COALESCE(i.discount,0) AS discount,
+                   CASE WHEN s.ordered_qty-COALESCE(d.dispatched_qty,0)-COALESCE(c.cancelled_qty,0)>0
+                        THEN s.ordered_qty-COALESCE(d.dispatched_qty,0)-COALESCE(c.cancelled_qty,0) ELSE 0 END AS pending_qty
+            FROM orders o
+            JOIN order_items i ON i.order_id=o.id
+            JOIN order_item_sizes s ON s.order_item_id=i.id
+            LEFT JOIN dispatch_totals d ON d.order_size_id=s.id
+            LEFT JOIN cancellation_totals c ON c.order_size_id=s.id
+            WHERE COALESCE(o.cancelled,0)=0
+        ), party_totals AS (
+            SELECT party_id,
+                   SUM(ordered_qty) AS total_order_qty,
+                   SUM(ordered_qty*piece_rate*(1-discount/100.0)) AS total_order_amount,
+                   SUM(pending_qty) AS pending_order_qty,
+                   SUM(pending_qty*piece_rate*(1-discount/100.0)) AS pending_order_amount,
+                   SUM(dispatched_qty) AS dispatched_order_qty,
+                   SUM(dispatched_qty*piece_rate*(1-discount/100.0)) AS dispatched_order_amount
+            FROM size_rows GROUP BY party_id
+        )
+        SELECT p.party_name AS "Party Name",p.phone_number AS "Phone Number",
+               p.city AS City,p.state AS State,p.gst_number AS "Party GST Number",
+               p.reference AS Reference,COALESCE(a.agent_name,'') AS Agent,
+               p.transport_details AS "Transport Name",p.transport_gst_number AS "Transport ID",
+               p.address AS Address,
+               COALESCE(t.total_order_qty,0) AS "Total Order Qty",
+               COALESCE(t.total_order_amount,0) AS "Total Order Amount",
+               COALESCE(t.pending_order_qty,0) AS "Pending Order Qty",
+               COALESCE(t.pending_order_amount,0) AS "Pending Order Amount",
+               COALESCE(t.dispatched_order_qty,0) AS "Dispatched Order Qty",
+               COALESCE(t.dispatched_order_amount,0) AS "Dispatched Order Amount",
+               p.id AS _party_id
+        FROM parties p
+        LEFT JOIN agents a ON a.id=p.agent_id
+        LEFT JOIN party_totals t ON t.party_id=p.id
+        ORDER BY p.party_name
+    """)
+    # Keep numeric summaries readable and consistent for parties with no orders.
+    for _col in ["Total Order Qty", "Pending Order Qty", "Dispatched Order Qty"]:
+        if _col in df.columns:
+            df[_col] = pd.to_numeric(df[_col], errors="coerce").fillna(0).astype(int)
+    for _col in ["Total Order Amount", "Pending Order Amount", "Dispatched Order Amount"]:
+        if _col in df.columns:
+            df[_col] = pd.to_numeric(df[_col], errors="coerce").fillna(0).map(lambda v: f"₹{v:,.2f}")
     if search.strip() and not df.empty:
         needle=search.strip().casefold()
         mask=df.fillna("").astype(str).apply(lambda col: col.str.casefold().str.contains(needle,regex=False)).any(axis=1)
         df=df.loc[mask].reset_index(drop=True)
-    st.dataframe(df.drop(columns=["_party_id"],errors="ignore"),use_container_width=True,hide_index=True)
+    # HTML table with a genuinely sticky first column (Party Name), like Excel Freeze First Column.
+    # Streamlit's native dataframe grid does not expose a supported frozen-column setting.
+    party_display = df.drop(columns=["_party_id"],errors="ignore").copy()
+    party_html = party_display.to_html(index=False, escape=True, border=0, classes="party-master-freeze-table")
+    st.markdown("""
+    <style>
+      .party-master-scroll{width:100%;max-width:100%;overflow-x:auto;overflow-y:auto;max-height:72vh;
+        border:1px solid #d7e1ec;border-radius:10px;background:#fff;position:relative;}
+      .party-master-freeze-table{border-collapse:separate!important;border-spacing:0!important;
+        min-width:1900px!important;width:max-content!important;font-size:13px!important;white-space:nowrap!important;}
+      .party-master-freeze-table th,.party-master-freeze-table td{padding:9px 12px!important;
+        border-bottom:1px solid #e5ebf2!important;border-right:1px solid #edf1f5!important;
+        text-align:center!important;color:#1d2a3b!important;background:#fff;}
+      .party-master-freeze-table thead th{position:sticky;top:0;z-index:4;background:#173b5c!important;color:#fff!important;font-weight:700!important;}
+      .party-master-freeze-table th:first-child,.party-master-freeze-table td:first-child{
+        position:sticky;left:0;z-index:3;min-width:190px;max-width:260px;text-align:left!important;
+        font-weight:700;background:#f7faff!important;box-shadow:2px 0 4px rgba(20,45,70,.10);}
+      .party-master-freeze-table thead th:first-child{z-index:6;background:#173b5c!important;color:#fff!important;}
+      .party-master-freeze-table tbody tr:hover td{background:#eef6ff!important;}
+      .party-master-freeze-table tbody tr:hover td:first-child{background:#e3effc!important;}
+    </style>
+    """, unsafe_allow_html=True)
+    st.markdown(f'<div class="party-master-scroll">{party_html}</div>', unsafe_allow_html=True)
     if not df.empty:
         if is_admin():
             with st.expander("Edit Selected Party"):
@@ -845,8 +922,8 @@ def page_parties():
                 old=one("SELECT * FROM parties WHERE id=:id",{"id":int(pid)})
                 with st.form("party_edit"):
                     c=st.columns(3); n=c[0].text_input("Party Name",old["party_name"]); p=c[1].text_input("Phone",old["phone_number"]); ref=c[2].selectbox("Reference",REFERENCES,index=REFERENCES.index(old["reference"]) if old["reference"] in REFERENCES else 1)
-                    c=st.columns(3); a=c[0].text_input("Address",old["address"]); city=c[1].text_input("City",old["city"]); state=c[2].text_input("State",old["state"])
-                    c=st.columns(3); gst=c[0].text_input("Party GST Number",old["gst_number"]); td=c[1].text_input("Transport Name",old["transport_details"]); tg=c[2].text_input("Transport ID",old["transport_gst_number"])
+                    c=st.columns(3); a=c[0].text_input("Address",old.get("address",old.get("Address","")) or ""); city=c[1].text_input("City",old.get("city",old.get("City","")) or ""); state=c[2].text_input("State",old.get("state",old.get("State","")) or "")
+                    c=st.columns(3); gst=c[0].text_input("Party GST Number",old.get("gst_number",old.get("GST Number","")) or ""); td=c[1].text_input("Transport Name",old.get("transport_details",old.get("Transport Details","")) or ""); tg=c[2].text_input("Transport ID",old.get("transport_gst_number",old.get("Transport GST Number","")) or "")
                     aid_opts=[None]+agents.id.tolist(); cur=old["agent_id"] if old["agent_id"] in aid_opts else None
                     aid=st.selectbox("Agent",aid_opts,index=aid_opts.index(cur),format_func=lambda x:"— None —" if x is None else agents.loc[agents.id==x,"agent_name"].iloc[0])
                     if st.form_submit_button("Save Changes",type="primary"):
@@ -2770,7 +2847,7 @@ def restore_full_backup(uploaded_bytes, uploaded_name):
     id_maps = {table: {} for table in table_order}
     # Keep source rows that cannot be attached to a verified parent in a separate
     # recovery table. This preserves the original row data without inventing links.
-    recovery_table = Table(
+    recovery_table = SQLAlchemyTable(
         "restore_recovery_records", MetaData(),
         Column("id", Integer, primary_key=True, autoincrement=True),
         Column("source_backup", Text, nullable=False),
@@ -2884,6 +2961,154 @@ def restore_full_backup(uploaded_bytes, uploaded_name):
     return counts
 
 
+
+def restore_dispatch_status_only(uploaded_bytes, uploaded_name):
+    """Replace ONLY dispatch/cancellation status from a SQLite backup.
+    Matching is by order_no + sr_no + size_code, never by database IDs.
+    Party, SKU, order details, users and all master data remain untouched.
+    """
+    import sqlite3, tempfile, zipfile
+    raw = bytes(uploaded_bytes)
+    db_bytes = raw
+    name = str(uploaded_name or "").lower()
+    if name.endswith(".zip") or raw[:4] == b"PK\x03\x04":
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+                candidates = [n for n in zf.namelist()
+                              if n.lower().endswith((".db", ".sqlite", ".sqlite3"))]
+                if not candidates:
+                    raise ValueError("ZIP માં .db file મળી નથી.")
+                candidates.sort(key=lambda n: ("shubhvastra_database" not in n.lower(),
+                                                "database" not in n.lower(), n))
+                db_bytes = zf.read(candidates[0])
+        except zipfile.BadZipFile as exc:
+            raise ValueError("Uploaded ZIP ખોટી અથવા અધૂરી છે.") from exc
+    elif not name.endswith((".db", ".sqlite", ".sqlite3")):
+        raise ValueError("માત્ર .db અથવા Full Backup .zip file upload કરો.")
+    if not db_bytes:
+        raise ValueError("Uploaded database ખાલી છે.")
+
+    with tempfile.NamedTemporaryFile(suffix=".db") as tmp:
+        tmp.write(db_bytes); tmp.flush()
+        source = sqlite3.connect(f"file:{tmp.name}?mode=ro", uri=True)
+        source.row_factory = sqlite3.Row
+        try:
+            integrity = source.execute("PRAGMA integrity_check").fetchone()[0]
+            if integrity != "ok":
+                raise ValueError(f"Backup integrity check નિષ્ફળ: {integrity}")
+            tables = {r[0] for r in source.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+            required = {"orders", "order_items", "order_item_sizes",
+                        "order_dispatches", "order_size_cancellations"}
+            if not required.issubset(tables):
+                raise ValueError("Backup માં dispatch status માટે જરૂરી tables નથી.")
+
+            def cols(table):
+                return {r[1].lower(): r[1] for r in source.execute(f'PRAGMA table_info("{table}")')}
+            oc, ic, sc, dc, cc = (cols(t) for t in
+                ("orders", "order_items", "order_item_sizes", "order_dispatches", "order_size_cancellations"))
+            required_cols = [
+                (oc, ["order_no"]), (ic, ["order_id", "sr_no"]),
+                (sc, ["order_item_id", "size_code", "ordered_qty"]),
+                (dc, ["order_size_id", "dispatched_size", "qty", "dispatch_date"]),
+                (cc, ["order_size_id", "qty"])
+            ]
+            for mapping, names in required_cols:
+                missing = [n for n in names if n not in mapping]
+                if missing:
+                    raise ValueError("Backup માં જરૂરી status columns નથી: " + ", ".join(missing))
+
+            def col(mapping, key, alias):
+                return f'{alias}."{mapping[key]}"'
+            join = (f' FROM orders o JOIN order_items i ON {col(ic,"order_id","i")}={col(oc,"id","o")} '
+                    f'JOIN order_item_sizes s ON {col(sc,"order_item_id","s")}={col(ic,"id","i")} ')
+            key_select = (f'{col(oc,"order_no","o")} AS order_no, '
+                          f'{col(ic,"sr_no","i")} AS sr_no, {col(sc,"size_code","s")} AS size_code')
+            dispatch_sql = (f'SELECT {key_select}, {col(dc,"dispatched_size","d")} AS dispatched_size, '
+                            f'{col(dc,"qty","d")} AS qty, {col(dc,"dispatch_date","d")} AS dispatch_date, '
+                            f'{col(dc,"details","d") if "details" in dc else "''"} AS details, '
+                            f'{col(dc,"invoice_number","d") if "invoice_number" in dc else "''"} AS invoice_number, '
+                            f'{col(dc,"created_at","d") if "created_at" in dc else "NULL"} AS created_at '
+                            + join + f'JOIN order_dispatches d ON {col(dc,"order_size_id","d")}={col(sc,"id","s")}')
+            dispatch_rows = [dict(r) for r in source.execute(dispatch_sql)]
+            cancel_sql = (f'SELECT {key_select}, {col(cc,"qty","c")} AS qty, '
+                          f'{col(cc,"details","c") if "details" in cc else "''"} AS details, '
+                          f'{col(cc,"cancelled_at","c") if "cancelled_at" in cc else "NULL"} AS cancelled_at '
+                          + join + f'JOIN order_size_cancellations c ON {col(cc,"order_size_id","c")}={col(sc,"id","s")}')
+            cancel_rows = [dict(r) for r in source.execute(cancel_sql)]
+            order_cancel = {int(r[0]): int(r[1] or 0) for r in source.execute(
+                f'SELECT "{oc["order_no"]}", "{oc["cancelled"]}" FROM orders'
+                if "cancelled" in oc else f'SELECT "{oc["order_no"]}", 0 FROM orders')}
+            size_cancel = {}
+            if "cancelled" in sc:
+                for r in source.execute(
+                    f'SELECT {key_select}, {col(sc,"cancelled","s")} AS cancelled' + join):
+                    size_cancel[(int(r["order_no"]), int(r["sr_no"]), str(r["size_code"]))] = int(r["cancelled"] or 0)
+        finally:
+            source.close()
+
+    live_tables = set(inspect(engine).get_table_names())
+    for t in ("orders", "order_items", "order_item_sizes", "order_dispatches", "order_size_cancellations"):
+        if t not in live_tables:
+            raise RuntimeError(f"Live database માં {t} table નથી.")
+
+    inserted_dispatch = inserted_cancel = skipped = 0
+    with engine.begin() as conn:
+        # Build stable logical key -> live size ID mapping from the CURRENT database.
+        live_rows = conn.execute(text("""
+            SELECT o.order_no, i.sr_no, s.size_code, s.id AS size_id
+            FROM orders o JOIN order_items i ON i.order_id=o.id
+            JOIN order_item_sizes s ON s.order_item_id=i.id
+        """)).mappings().all()
+        live_map = {(int(r["order_no"]), int(r["sr_no"]), str(r["size_code"])): int(r["size_id"])
+                    for r in live_rows}
+
+        mapped_dispatch, mapped_cancel = [], []
+        for r in dispatch_rows:
+            key = (int(r["order_no"]), int(r["sr_no"]), str(r["size_code"]))
+            size_id = live_map.get(key)
+            if size_id is None:
+                skipped += 1; continue
+            mapped_dispatch.append((size_id, r))
+        for r in cancel_rows:
+            key = (int(r["order_no"]), int(r["sr_no"]), str(r["size_code"]))
+            size_id = live_map.get(key)
+            if size_id is None:
+                skipped += 1; continue
+            mapped_cancel.append((size_id, r))
+
+        # Only these two status-history tables are replaced.
+        conn.execute(text("DELETE FROM order_dispatches"))
+        conn.execute(text("DELETE FROM order_size_cancellations"))
+        for size_id, r in mapped_dispatch:
+            values = {"sid": size_id, "ds": r["dispatched_size"], "qty": int(r["qty"]),
+                      "dd": r["dispatch_date"], "details": r.get("details") or "",
+                      "invoice": r.get("invoice_number") or "", "created": r.get("created_at")}
+            conn.execute(text("""INSERT INTO order_dispatches
+                (order_size_id, dispatched_size, qty, dispatch_date, details, invoice_number, created_at)
+                VALUES (:sid,:ds,:qty,:dd,:details,:invoice,COALESCE(:created,CURRENT_TIMESTAMP))"""), values)
+            inserted_dispatch += 1
+        for size_id, r in mapped_cancel:
+            conn.execute(text("""INSERT INTO order_size_cancellations
+                (order_size_id, qty, details, cancelled_at)
+                VALUES (:sid,:qty,:details,COALESCE(:cancelled_at,CURRENT_TIMESTAMP))"""),
+                {"sid": size_id, "qty": int(r["qty"]), "details": r.get("details") or "",
+                 "cancelled_at": r.get("cancelled_at")})
+            inserted_cancel += 1
+
+        # Sync only the two cancellation flags that directly affect pending status.
+        for order_no, flag in order_cancel.items():
+            conn.execute(text("UPDATE orders SET cancelled=:flag WHERE order_no=:no"),
+                         {"flag": flag, "no": order_no})
+        for key, flag in size_cancel.items():
+            size_id = live_map.get(key)
+            if size_id is not None:
+                conn.execute(text("UPDATE order_item_sizes SET cancelled=:flag WHERE id=:sid"),
+                             {"flag": flag, "sid": size_id})
+
+    return {"dispatched_records": inserted_dispatch, "cancellation_records": inserted_cancel,
+            "unmatched_status_records_skipped": skipped}
+
 def page_settings():
     st.title("Utilities / Admin Panel")
     if not is_admin():
@@ -2982,6 +3207,22 @@ def page_backup_restore():
             st.rerun()
         except Exception as e:
             st.error(f"Restore નિષ્ફળ ગયું: {e}")
+    st.divider()
+    st.subheader("3. માત્ર Dispatched / Pending Status Update")
+    st.info("આ વિકલ્પ backup માંથી ફક્ત Dispatched, Cancellation અને સંબંધિત status flags અપડેટ કરશે. Party Master, SKU, Order details, Users અને અન્ય કોઈ data બદલાશે નહીં.")
+    status_backup = st.file_uploader("જૂની database (.db) અથવા Full Backup ZIP upload કરો", type=["zip", "db", "sqlite", "sqlite3"], key="dispatch_status_only_upload")
+    confirm_status = st.checkbox("હું ખાતરી આપું છું કે ફક્ત Dispatch / Cancellation status જ update કરવો છે.", key="confirm_dispatch_status_only")
+    if st.button("માત્ર Dispatch Status Update કરો", type="primary", key="dispatch_status_only_button",
+                 disabled=(status_backup is None or not confirm_status)):
+        try:
+            with st.spinner("જૂની database સાથે Dispatch Status સરખાવી રહ્યા છીએ..."):
+                status_counts = restore_dispatch_status_only(status_backup.getvalue(), status_backup.name)
+            get_parties.clear(); get_skus.clear(); _dashboard_performance_data.clear()
+            st.success("માત્ર Dispatch Status update થયું: " +
+                       " · ".join(f"{k}: {v}" for k, v in status_counts.items()))
+        except Exception as e:
+            st.error(f"Dispatch Status Update નિષ્ફળ ગયું: {e}")
+
     st.caption("નોંધ: .db/.sqlite/.sqlite3 અથવા app દ્વારા બનાવેલી Full Backup ZIP upload કરો. Restore પહેલાં database integrity અને જરૂરી tables ચકાસવામાં આવે છે. Restore હાલના live records ને delete કે overwrite કરતું નથી; matching records map કરીને ફક્ત missing records ઉમેરે છે. Uploaded .db અને અલગ Export Parties CSV files માં કોઈ ફેરફાર કરવામાં આવતો નથી. .rar અને CSV restore માટે supported નથી.")
 
 
