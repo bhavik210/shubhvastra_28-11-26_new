@@ -1,4 +1,4 @@
-import os, io, csv, json, hashlib, base64, threading, time
+import os, io, csv, json, hashlib, base64, threading, time, html
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 from pathlib import Path
@@ -183,6 +183,14 @@ def init_db():
             conn.execute(text("SELECT pg_advisory_xact_lock(7420192615)"))
             conn.execute(text("SET LOCAL lock_timeout = '30s'"))
         for stmt in stmts: conn.execute(text(stmt))
+        # Normalize legacy imported SQLite/PostgreSQL party columns such as
+        # Address/City/State to the lowercase names used by the application.
+        party_cols = {c["name"] for c in inspect(conn).get_columns("parties")}
+        for legacy, canonical in [("Address", "address"), ("City", "city"), ("State", "state")]:
+            if legacy in party_cols and canonical not in party_cols:
+                conn.execute(text(f'ALTER TABLE parties RENAME COLUMN "{legacy}" TO {canonical}'))
+                party_cols.remove(legacy)
+                party_cols.add(canonical)
         # Idempotent indexes improve common joins and report filters.
         index_stmts = [
             "CREATE INDEX IF NOT EXISTS idx_parties_agent_id ON parties(agent_id)",
@@ -832,12 +840,50 @@ def page_parties():
         placeholder="Party name, phone, city, state, GST, agent અથવા transport લખો...",
         key="party_master_search_live",
     )
-    df=q("SELECT p.party_name AS \"Party Name\",p.phone_number AS \"Phone Number\",p.city AS City,p.state AS State,p.gst_number AS \"Party GST Number\",p.reference AS Reference,COALESCE(a.agent_name,'') AS Agent,p.transport_details AS \"Transport Name\",p.transport_gst_number AS \"Transport ID\",p.address AS Address,p.id AS _party_id FROM parties p LEFT JOIN agents a ON a.id=p.agent_id ORDER BY p.party_name LIMIT 1000")
+    # Keep every party visible, including parties with no orders. Live aggregates
+    # are recalculated from the current orders/dispatch/cancellation tables.
+    df=q("""SELECT p.party_name AS "Party Name",p.phone_number AS "Phone Number",
+        p.city AS City,p.state AS State,p.gst_number AS "Party GST Number",
+        p.reference AS Reference,COALESCE(a.agent_name,'') AS Agent,
+        p.transport_details AS "Transport Name",p.transport_gst_number AS "Transport ID",
+        p.address AS Address,
+        COALESCE(SUM(CASE WHEN o.id IS NOT NULL AND o.cancelled=0 THEN s.ordered_qty ELSE 0 END),0) AS "Total Order Qty",
+        COALESCE(SUM(CASE WHEN o.id IS NOT NULL AND o.cancelled=0 THEN s.ordered_qty*i.piece_rate*(1-COALESCE(i.discount,0)/100.0) ELSE 0 END),0) AS "Total Order Amount",
+        COALESCE(SUM(CASE WHEN o.id IS NOT NULL AND o.cancelled=0 AND s.cancelled=0 THEN
+          CASE WHEN s.ordered_qty-COALESCE((SELECT SUM(d.qty) FROM order_dispatches d WHERE d.order_size_id=s.id),0)-COALESCE((SELECT SUM(c.qty) FROM order_size_cancellations c WHERE c.order_size_id=s.id),0)>0
+          THEN s.ordered_qty-COALESCE((SELECT SUM(d.qty) FROM order_dispatches d WHERE d.order_size_id=s.id),0)-COALESCE((SELECT SUM(c.qty) FROM order_size_cancellations c WHERE c.order_size_id=s.id),0) ELSE 0 END ELSE 0 END),0) AS "Pending Order Qty",
+        COALESCE(SUM(CASE WHEN o.id IS NOT NULL AND o.cancelled=0 AND s.cancelled=0 THEN
+          CASE WHEN s.ordered_qty-COALESCE((SELECT SUM(d.qty) FROM order_dispatches d WHERE d.order_size_id=s.id),0)-COALESCE((SELECT SUM(c.qty) FROM order_size_cancellations c WHERE c.order_size_id=s.id),0)>0
+          THEN (s.ordered_qty-COALESCE((SELECT SUM(d.qty) FROM order_dispatches d WHERE d.order_size_id=s.id),0)-COALESCE((SELECT SUM(c.qty) FROM order_size_cancellations c WHERE c.order_size_id=s.id),0))*i.piece_rate*(1-COALESCE(i.discount,0)/100.0) ELSE 0 END ELSE 0 END),0) AS "Pending Order Amount",
+        COALESCE(SUM(CASE WHEN o.id IS NOT NULL AND o.cancelled=0 THEN COALESCE((SELECT SUM(d.qty) FROM order_dispatches d WHERE d.order_size_id=s.id),0) ELSE 0 END),0) AS "Dispatched Order Qty",
+        COALESCE(SUM(CASE WHEN o.id IS NOT NULL AND o.cancelled=0 THEN COALESCE((SELECT SUM(d.qty) FROM order_dispatches d WHERE d.order_size_id=s.id),0)*i.piece_rate*(1-COALESCE(i.discount,0)/100.0) ELSE 0 END),0) AS "Dispatched Order Amount",
+        p.id AS _party_id
+        FROM parties p LEFT JOIN agents a ON a.id=p.agent_id
+        LEFT JOIN orders o ON o.party_id=p.id
+        LEFT JOIN order_items i ON i.order_id=o.id
+        LEFT JOIN order_item_sizes s ON s.order_item_id=i.id
+        GROUP BY p.id,p.party_name,p.phone_number,p.city,p.state,p.gst_number,p.reference,
+          a.agent_name,p.transport_details,p.transport_gst_number,p.address
+        ORDER BY LOWER(p.party_name)""")
     if search.strip() and not df.empty:
         needle=search.strip().casefold()
         mask=df.fillna("").astype(str).apply(lambda col: col.str.casefold().str.contains(needle,regex=False)).any(axis=1)
         df=df.loc[mask].reset_index(drop=True)
-    st.dataframe(df.drop(columns=["_party_id"],errors="ignore"),use_container_width=True,hide_index=True)
+    # Native spreadsheet-like horizontal scrolling with the first Party Name
+    # column sticky while the remaining columns move.
+    display_df=df.drop(columns=["_party_id"],errors="ignore").fillna("")
+    if not display_df.empty:
+        table_html=display_df.to_html(index=False,escape=True,border=0,classes="party-freeze-table")
+        st.markdown("""<style>
+        .party-freeze-wrap{width:100%;overflow-x:auto;max-height:72vh;border:1px solid #dbe4ef;border-radius:10px;background:#fff}
+        .party-freeze-table{border-collapse:separate;border-spacing:0;min-width:1900px;width:max-content;font-size:13px}
+        .party-freeze-table th,.party-freeze-table td{padding:9px 12px;border-bottom:1px solid #e5eaf1;border-right:1px solid #edf1f5;white-space:nowrap;text-align:center;color:#1d2a3b;background:#fff}
+        .party-freeze-table thead th{position:sticky;top:0;z-index:3;background:#eaf3fb;font-weight:700}
+        .party-freeze-table th:first-child,.party-freeze-table td:first-child{position:sticky;left:0;z-index:2;text-align:left;font-weight:700;background:#f8fbff;min-width:190px;box-shadow:2px 0 4px rgba(0,0,0,.08)}
+        .party-freeze-table thead th:first-child{z-index:4;background:#dcebf8}
+        </style><div class="party-freeze-wrap">"""+table_html+"</div>",unsafe_allow_html=True)
+    else:
+        st.info("કોઈ Party મળી નથી.")
     if not df.empty:
         if is_admin():
             with st.expander("Edit Selected Party"):
@@ -845,7 +891,7 @@ def page_parties():
                 old=one("SELECT * FROM parties WHERE id=:id",{"id":int(pid)})
                 with st.form("party_edit"):
                     c=st.columns(3); n=c[0].text_input("Party Name",old["party_name"]); p=c[1].text_input("Phone",old["phone_number"]); ref=c[2].selectbox("Reference",REFERENCES,index=REFERENCES.index(old["reference"]) if old["reference"] in REFERENCES else 1)
-                    c=st.columns(3); a=c[0].text_input("Address",old["address"]); city=c[1].text_input("City",old["city"]); state=c[2].text_input("State",old["state"])
+                    c=st.columns(3); a=c[0].text_input("Address",old.get("address", old.get("Address", "")) or ""); city=c[1].text_input("City",old.get("city", old.get("City", "")) or ""); state=c[2].text_input("State",old.get("state", old.get("State", "")) or "")
                     c=st.columns(3); gst=c[0].text_input("Party GST Number",old["gst_number"]); td=c[1].text_input("Transport Name",old["transport_details"]); tg=c[2].text_input("Transport ID",old["transport_gst_number"])
                     aid_opts=[None]+agents.id.tolist(); cur=old["agent_id"] if old["agent_id"] in aid_opts else None
                     aid=st.selectbox("Agent",aid_opts,index=aid_opts.index(cur),format_func=lambda x:"— None —" if x is None else agents.loc[agents.id==x,"agent_name"].iloc[0])
