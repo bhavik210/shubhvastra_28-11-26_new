@@ -3135,16 +3135,19 @@ div[data-testid="st-key-top_navigation_logout"] button:hover{
 }
 div[class*="st-key-top_navigation_database_backup"] button,
 div[data-testid="st-key-top_navigation_database_backup"] button{
-  background:#1769aa!important;background-color:#1769aa!important;
-  border:1px solid #10558c!important;
+  background:linear-gradient(110deg,#16a34a 0%,#1684d8 100%)!important;
+  background-color:#1684d8!important;
+  border:1px solid #137b60!important;
   color:#ffffff!important;-webkit-text-fill-color:#ffffff!important;
   font-weight:750!important;border-radius:9px!important;
-  box-shadow:0 2px 6px rgba(23,105,170,.22)!important;
+  box-shadow:0 2px 7px rgba(22,132,90,.25)!important;
 }
 div[class*="st-key-top_navigation_database_backup"] button:hover,
 div[data-testid="st-key-top_navigation_database_backup"] button:hover{
-  background:#10558c!important;background-color:#10558c!important;
-  border-color:#0b416d!important;color:#ffffff!important;
+  background:linear-gradient(110deg,#12813b 0%,#1169b0 100%)!important;
+  background-color:#1169b0!important;
+  border-color:#0e674d!important;color:#ffffff!important;
+  -webkit-text-fill-color:#ffffff!important;
 }
 @media(max-width:700px){
   div[data-testid="st-key-top_navigation"]{padding:7px!important;margin:0 0 10px!important;}
@@ -3167,24 +3170,22 @@ with st.container(key="top_navigation"):
         if is_admin():
             backup_action_col, logout_action_col = st.columns(2, gap="small")
             with backup_action_col:
-                if st.button("⬇ Backup", key="top_navigation_prepare_backup",
-                             use_container_width=True, help="Prepare a current .db snapshot for download"):
-                    try:
-                        _nav_backup_date = datetime.now(ZoneInfo("Asia/Kolkata")).date()
-                        st.session_state["top_nav_db_backup_bytes"] = make_sqlite_database_backup()
-                        st.session_state["top_nav_db_backup_name"] = f"shubhvastra_database_{_nav_backup_date.isoformat()}.db"
-                    except Exception as _nav_backup_error:
-                        st.error(f"Backup error: {_nav_backup_error}")
-                if st.session_state.get("top_nav_db_backup_bytes"):
+                # A single native download control: clicking Backup immediately downloads
+                # a fresh, complete SQLite snapshot without a second confirmation button.
+                try:
+                    _nav_backup_date = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+                    _nav_backup_bytes = make_sqlite_database_backup()
                     st.download_button(
-                        "Download .db",
-                        data=st.session_state["top_nav_db_backup_bytes"],
-                        file_name=st.session_state.get("top_nav_db_backup_name", "shubhvastra_database.db"),
+                        "⬇ Backup",
+                        data=_nav_backup_bytes,
+                        file_name=f"shubhvastra_database_{_nav_backup_date.isoformat()}.db",
                         mime="application/vnd.sqlite3",
-                        key="top_navigation_database_backup_download",
+                        key="top_navigation_database_backup",
                         use_container_width=True,
-                        help="Download prepared complete database snapshot"
+                        help="Download the latest complete database backup"
                     )
+                except Exception as _nav_backup_error:
+                    st.error(f"Backup error: {_nav_backup_error}")
             with logout_action_col:
                 if st.button("Logout", key="top_navigation_logout", use_container_width=True):
                     st.session_state.pop("authenticated_user", None)
